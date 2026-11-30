@@ -31,6 +31,7 @@ import history
 import notifiers
 import oidc
 import settings
+import tls
 
 log = logging.getLogger("skyfarer.dashboard")
 
@@ -482,6 +483,70 @@ def providers():
                            secrets=secrets, unreadable=unreadable,
                            api_help={f.key: f.help for f in settings.PROVIDER_API_KEY_FIELDS},
                            last_poll=last[0] if last else None)
+
+
+# ─── Settings: HTTPS certificate ───────────────────────────────────────────
+
+def _pem_field(name: str) -> bytes:
+    upload = request.files.get(name)
+    if upload and upload.filename:
+        return upload.read(256 * 1024)
+    return request.form.get(name + "_text", "").strip().encode()
+
+
+def _tls_page(error: str = "", status: int = 200):
+    info, read_error = None, ""
+    if tls.enabled():
+        try:
+            info = tls.describe()
+        except (OSError, ValueError) as exc:
+            read_error = f"Can't read the current certificate ({type(exc).__name__})."
+    return render_template("settings_tls.html", enabled=tls.enabled(), info=info,
+                           error=error, read_error=read_error,
+                           has_previous=tls.has_previous()), status
+
+
+@bp.get("/settings/tls")
+def tls_page():
+    return _tls_page()
+
+
+@bp.post("/settings/tls")
+def tls_save():
+    if not tls.enabled():
+        return _tls_page("TLS is switched off (SKYFARER_TLS=off). Put HTTPS in front of Skyfarer.", 400)
+    form = request.form
+    error, what = "", ""
+    if form.get("restore"):
+        if tls.restore_previous():
+            what = "Restored the previous HTTPS certificate"
+        else:
+            error = "There's no previous certificate to restore."
+    elif form.get("self_signed"):
+        tls.regenerate_self_signed()
+        what = "Made a new self-signed HTTPS certificate"
+    else:
+        cert_pem = _pem_field("cert")
+        key_pem = _pem_field("key")
+        chain_pem = _pem_field("chain")
+        if not cert_pem or not key_pem:
+            error = "Choose or paste both a certificate and its private key."
+        else:
+            bundle = cert_pem + (b"\n" + chain_pem if chain_pem else b"")
+            error = tls.check(bundle, key_pem) or ""
+            if not error:
+                try:
+                    tls.install(bundle, key_pem)
+                except OSError as exc:
+                    error = f"Couldn't write the certificate: {exc}"
+                else:
+                    what = "Installed an uploaded HTTPS certificate"
+    if error:
+        return _tls_page(error, 400)
+    with db.get_conn() as conn:
+        settings.history_add(conn, _actor(), what)
+    flash("HTTPS certificate updated. New browser sessions use it at once.", "ok")
+    return redirect(url_for("admin.tls_page"))
 
 
 # ─── Settings: single sign-on ───────────────────────────────────────────────

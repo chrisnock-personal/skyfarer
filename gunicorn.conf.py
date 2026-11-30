@@ -1,0 +1,32 @@
+"""Gunicorn settings for the dashboard: HTTPS (TLS 1.2+) unless SKYFARER_TLS=off.
+
+One config for both modes: 8443 with the certificate from tls.py by default,
+8080 without TLS only when SKYFARER_TLS=off puts a TLS proxy in front. The
+setup code and the sign-in throttle live in Postgres, so workers share them.
+"""
+
+import os
+import ssl
+
+import tls
+
+wsgi_app = "wsgi:app"
+workers = int(os.getenv("DASHBOARD_WORKERS", "2"))
+threads = 8
+accesslog = "-"
+bind = [f"0.0.0.0:{8443 if tls.enabled() else 8080}"]
+
+
+def post_fork(server, worker):
+    # Lets tls.reload() know its parent is gunicorn's master.
+    os.environ["SKYFARER_UNDER_GUNICORN"] = "1"
+
+
+if tls.enabled():
+    certfile = tls.cert_path()
+    keyfile = tls.key_path()
+
+    def ssl_context(conf, default_ssl_context_factory):
+        ctx = default_ssl_context_factory()
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        return ctx
