@@ -33,19 +33,25 @@ services:
   dashboard:
     build: .
     restart: unless-stopped
-    # Several workers are safe: the setup code and sign-in throttle are in Postgres.
-    entrypoint: ["gunicorn", "--workers", "${DASHBOARD_WORKERS:-2}", "--threads", "8", "--bind", "0.0.0.0:8080",
-                 "--access-logfile", "-", "wsgi:app"]
+    # Makes a self-signed certificate on first start, then runs gunicorn with
+    # HTTPS on 8443 (or plain HTTP on 8080 with SKYFARER_TLS=off).
+    entrypoint: ["./entrypoint.sh"]
     depends_on:
       db:
         condition: service_healthy
     env_file: .env
     environment:
       POSTGRES_HOST: db
+    volumes:
+      # The certificate and key, kept apart from the database. Shared (:z):
+      # a backup service can read them too. Owned by uid 10001 in the image.
+      - certs:/certs:z
     ports:
-      - "${DASHBOARD_EXPOSE:-127.0.0.1:8080}:8080"
+      - "${DASHBOARD_EXPOSE:-127.0.0.1:8443}:8443"
 
 volumes:
   pgdata:
     # Set PGDATA_VOLUME in .env to keep the data in a different volume.
     name: ${PGDATA_VOLUME:-skyfarer_pgdata}
+  certs:
+    name: ${CERTS_VOLUME:-skyfarer_certs}

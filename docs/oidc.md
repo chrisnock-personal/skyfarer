@@ -92,5 +92,7 @@ provider.
 
 Discovery, token and JWKS calls use a 10-second timeout. Failures are shown on
 the login page as a flash message and logged by the dashboard, without token
-values. Behind a TLS proxy set `DASHBOARD_HTTPS=true` so the callback URL is
-built with `https://` and the session cookie is secure.
+values. Skyfarer serves HTTPS itself by default, so the callback URL is built
+with `https://` and the cookie is secure. If a proxy terminates TLS instead
+(`SKYFARER_TLS=off`), set `DASHBOARD_HTTPS=true` for the same result and trust
+the proxy's forwarded headers.

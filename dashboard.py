@@ -6,7 +6,8 @@ Skyfarer's web dashboard: the incidents, notifications and poll log for
 everyone who signs in, and the settings pages (admin.py) for admins.
 
 Usage:
-    python dashboard.py     # serves on 0.0.0.0:$DASHBOARD_PORT (default 8080)
+    python dashboard.py     # HTTPS on 0.0.0.0:8443 by default ($DASHBOARD_PORT overrides)
+                            # SKYFARER_TLS=off serves plain HTTP on 8080 instead
 """
 
 from __future__ import annotations
@@ -30,21 +31,25 @@ import feeds  # noqa: E402
 import history  # noqa: E402
 import notifiers  # noqa: E402
 import settings  # noqa: E402
+import tls  # noqa: E402
 from admin import bp as admin_bp  # noqa: E402
 from api import bp as api_bp  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(levelname)-7s  %(message)s",
                     datefmt="%Y-%m-%d %H:%M:%S")
 
+# DASHBOARD_HTTPS means "a proxy terminates TLS", not "this app uses TLS":
+# built-in HTTPS needs secure cookies too, but must not trust X-Forwarded-*.
+_behind_tls_proxy = os.getenv("DASHBOARD_HTTPS", "").lower() in ("1", "true", "yes")
+
 app = Flask(__name__)
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
-    # Set DASHBOARD_HTTPS=true behind a TLS proxy so the cookie is only sent over HTTPS.
-    SESSION_COOKIE_SECURE=os.getenv("DASHBOARD_HTTPS", "").lower() in ("1", "true", "yes"),
+    SESSION_COOKIE_SECURE=tls.enabled() or _behind_tls_proxy,
     PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
 )
-if app.config["SESSION_COOKIE_SECURE"]:
+if _behind_tls_proxy:
     # Behind a TLS proxy: take the client address, scheme and host from its
     # X-Forwarded-* headers, so setup links and the sign-in throttle are right.
     # Only then: without a proxy those headers would come from anyone.
@@ -553,5 +558,10 @@ if __name__ == "__main__":
     # Flask's own server, for trying things out. Compose runs wsgi.py under
     # gunicorn instead.
     configure_app()
-    port = int(os.getenv("DASHBOARD_PORT", "8080"))
-    app.run(host="0.0.0.0", port=port)
+    port = int(os.getenv("DASHBOARD_PORT", "8443" if tls.enabled() else "8080"))
+    if tls.enabled():
+        tls.ensure()
+        app.run(host="0.0.0.0", port=port,
+                ssl_context=(tls.cert_path(), tls.key_path()))
+    else:
+        app.run(host="0.0.0.0", port=port)

@@ -36,8 +36,10 @@ docker compose up -d          # builds the image, starts Postgres, the poller an
 docker compose logs dashboard # shows the one-time setup code
 ```
 
-Then open `http://127.0.0.1:8080`, enter the setup code and create the first
-admin account. Whatever regions and channels `.env` had are imported on that
+Then open `https://127.0.0.1:8443`, enter the setup code and create the first
+admin account. The dashboard makes a self-signed certificate on first start, so
+the browser warns once; upload a trusted one later under **Settings > TLS
+certificate**. Whatever regions and channels `.env` had are imported on that
 first start; from then on they're changed in the dashboard, under Settings.
 
 To tear it down (data is preserved in the `pgdata` volume):
@@ -64,13 +66,13 @@ docker compose down
 │                         └──────────────────────────┘        │
 └───────────────────────────────────────────────────────────┘
          ▲                              ▲
-         │ 127.0.0.1:5432               │ 127.0.0.1:8080
-         │ psql / pgAdmin                │ browser
+         │ 127.0.0.1:5432               │ 127.0.0.1:8443
+         │ psql / pgAdmin                │ browser (HTTPS)
 ```
 
 ## Dashboard
 
-The dashboard is at `http://127.0.0.1:8080` once the stack is up, for everyone
+The dashboard is at `https://127.0.0.1:8443` once the stack is up, for everyone
 with an account. It opens in dark mode; the button at the top right switches to
 light, and the browser remembers the choice. It shows:
 
@@ -100,6 +102,20 @@ light, and the browser remembers the choice. It shows:
 The page auto-refreshes every 30 seconds. Admins also see **Settings**.
 
 ![Delivery channel health, and the poll cycle chart with failed feed reads marked](docs/images/health.png)
+
+**HTTPS.** Gunicorn serves TLS 1.2 and up on port 8443; there is no plain HTTP
+listener. On first start it makes a self-signed P-256 certificate covering
+`localhost`, `127.0.0.1` and every name in `SKYFARER_TLS_NAMES` (a DNS name or
+IP that browsers will use). **Settings > TLS certificate** shows its subject,
+names, expiry and SHA-256 fingerprint, and accepts a PEM certificate with an
+optional intermediate chain and its unencrypted private key, either as files or
+pasted in. A bad pair is refused before anything changes. The files live in the
+`skyfarer_certs` volume, separate from the database, with the key readable only
+by the dashboard's user; back that volume up alongside `pgdata` to keep a
+trusted certificate. The previous pair is saved as `.previous` and can be
+restored. Installing one signals gunicorn to reload, so no restart is needed.
+To terminate TLS in a proxy instead, set `SKYFARER_TLS=off` (plain HTTP on 8080,
+so also change `DASHBOARD_EXPOSE`) and `DASHBOARD_HTTPS=true`.
 
 ## History and SLA
 
@@ -194,8 +210,9 @@ against a running, uninitialised instance using `SKYFARER_BOOTSTRAP_SECRET` as
 
 Most settings are kept in the database and changed in the dashboard. A handful
 stay in `.env`: `SKYFARER_SECRET_KEY`, the Postgres connection, the dashboard's
-address, the feed URLs (which only change for testing) and the API rate limits
-(which need a dashboard restart to apply). Everything else is managed here:
+address, `SKYFARER_TLS` and `SKYFARER_TLS_NAMES`, the feed URLs (which only
+change for testing) and the API rate limits (which need a dashboard restart to
+apply). Everything else is managed here:
 
 - **Providers and regions.** Each provider can be switched on or off without
   losing its regions. Regions are added as tags, with suggestions of common
@@ -220,6 +237,9 @@ address, the feed URLs (which only change for testing) and the API rate limits
   identity provider's role claim, emails or groups to admin/viewer; new people
   can be created on first sign-in. Local passwords stay as a fallback. See
   [docs/oidc.md](docs/oidc.md).
+- **TLS certificate.** The current HTTPS certificate, its names, expiry and
+  fingerprint; upload a trusted PEM pair, restore the previous one or make a
+  fresh self-signed pair. Described under [Dashboard](#dashboard).
 - **Users and access.** Admins see and change everything; viewers see the
   dashboard and nothing under Settings. There's always at least one admin, and
   nobody can change their own role.
@@ -255,11 +275,12 @@ With OIDC enabled, the login page also offers the provider's sign-in. The first
 admin still comes from the setup code; provider claims only map to roles after
 the signed ID token has been checked. Details and provider setup are in
 [docs/oidc.md](docs/oidc.md).
-Sessions last 12 hours. Behind an HTTPS proxy, set `DASHBOARD_HTTPS=true`: the
-session cookie is then only sent over HTTPS, and the dashboard takes the
-client's address, scheme and host from the proxy's `X-Forwarded-*` headers (for
-setup links and the sign-in throttle). Leave it unset without a proxy, so
-those headers aren't trusted. The setup code and the failed-attempt counts live
+Sessions last 12 hours. With the built-in HTTPS the session cookie is only
+sent over HTTPS automatically. If a proxy terminates TLS instead
+(`SKYFARER_TLS=off`), set `DASHBOARD_HTTPS=true`: the cookie is then secure and
+the dashboard takes the client's address, scheme and host from the proxy's
+`X-Forwarded-*` headers (for setup links and the sign-in throttle). Leave it
+unset without a proxy, so those headers aren't trusted. The setup code and the failed-attempt counts live
 in Postgres, so the dashboard can run under gunicorn with several workers or
 replicas.
 
@@ -724,8 +745,10 @@ export POSTGRES_HOST=localhost   # or wherever your PG is
 python poller.py --init-db
 python poller.py --once --dry-run   # test first
 python poller.py                     # continuous
-python dashboard.py                  # the dashboard, on :8080 (Flask's own server)
-gunicorn --workers 2 --threads 8 --bind 0.0.0.0:8080 wsgi:app   # as compose runs it
+export SKYFARER_CERT_DIR=./certs      # or keep the default /certs
+python tls.py --ensure                # make the first self-signed certificate
+python dashboard.py                  # the dashboard, HTTPS on :8443 (Flask's own server)
+gunicorn --config gunicorn.conf.py    # as compose runs it (TLS on 8443)
 ```
 
 `requirements.txt` pins both direct and transitive packages, so Docker, CI and
@@ -757,7 +780,8 @@ trimmed copies of real payloads), and how stored settings reach the poller,
 switches, secret encryption, the change history's wording, updates on
 providers with a stable incident ID, and the History report's numbers, CSV and
 page rendering, plus API authentication, scopes, pagination, the OpenAPI
-document, the token settings page and the CLI. They need no database or
+document, the token and TLS settings pages, certificate generation and the
+gunicorn HTTPS config, and the CLI. They need no database or
 network. CI runs them on Python 3.12 (the image's version) and 3.13, and builds
 the Docker image, on every push and pull request.
 
@@ -766,9 +790,11 @@ the Docker image, on every push and pull request.
 See `.env.example` for the full list with comments. Most settings are read once,
 on the first start, and imported into the database; after that, change them in
 the dashboard. The exceptions stay in the environment: `SKYFARER_SECRET_KEY`,
-the Postgres connection, the dashboard's address, the feed URLs (testing only)
-and the two `SKYFARER_API_*_RATE_LIMIT` values. The rate limits are read when the
-dashboard starts, so restart it after editing them.
+the Postgres connection, the dashboard's address, `SKYFARER_TLS` and
+`SKYFARER_TLS_NAMES`, the feed URLs (testing only) and the two
+`SKYFARER_API_*_RATE_LIMIT` values. The rate limits and the TLS switch are read
+when the dashboard starts, so restart it after editing them. The certificate
+itself is changed under Settings > TLS certificate, not in `.env`.
 
 ## License
 

@@ -12,12 +12,21 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY poller.py feeds.py db.py dashboard.py history.py notifiers.py providers.py settings.py admin.py api.py api_errors.py oidc.py cli.py skyfarer_mcp.py wsgi.py ./
+COPY poller.py feeds.py db.py dashboard.py history.py notifiers.py providers.py settings.py admin.py api.py api_errors.py oidc.py cli.py skyfarer_mcp.py wsgi.py tls.py gunicorn.conf.py entrypoint.sh ./
 COPY docs/openapi.json docs/openapi.json
 COPY templates/ templates/
 COPY static/ static/
 COPY pyproject.toml ./
 RUN pip install --no-cache-dir .
 
+# The dashboard writes its HTTPS certificate here; keep it apart from pgdata.
+# Run unprivileged so a dashboard bug can't read other users' files.
+RUN useradd --system --uid 10001 --home /app skyfarer \
+ && mkdir -p /certs && chown skyfarer /certs && chmod 700 /certs
+USER skyfarer
+
+ENV PYTHONUNBUFFERED=1
+EXPOSE 8443
 # Default: continuous poll loop.  Override with --once or --dry-run.
+# docker-compose.yml runs the dashboard with ./entrypoint.sh instead.
 ENTRYPOINT ["python", "-u", "poller.py"]
