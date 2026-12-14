@@ -269,7 +269,9 @@ can't take the admin account. Further people are added by an admin, who gets a
 one-time setup link to pass on (Skyfarer sends no email); it expires after 24
 hours. The same is how a forgotten password is reset. Passwords are hashed
 (scrypt); after five wrong attempts for one email from one address, that pair
-waits 15 minutes.
+waits 15 minutes. Email addresses used for that throttle are capped at 254
+characters. The dashboard refuses request bodies over 1 MB with HTTP 413,
+before parsing them; TLS certificate uploads remain capped at 256 KB each.
 
 With OIDC enabled, the login page also offers the provider's sign-in. The first
 admin still comes from the setup code; provider claims only map to roles after
