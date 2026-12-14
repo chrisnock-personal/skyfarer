@@ -48,6 +48,9 @@ app.config.update(
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=tls.enabled() or _behind_tls_proxy,
     PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
+    # Refuse oversized posts before the guard parses an anonymous form. The
+    # largest legitimate input is a TLS certificate upload (capped at 256 KB).
+    MAX_CONTENT_LENGTH=1024 * 1024,
 )
 if _behind_tls_proxy:
     # Behind a TLS proxy: take the client address, scheme and host from its

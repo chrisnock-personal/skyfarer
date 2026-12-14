@@ -181,7 +181,7 @@ def login():
     if g.user:
         return redirect("/")
     error = None
-    email = request.form.get("email", "").strip()
+    email = request.form.get("email", "").strip()[:254]
     nxt = _safe_next(request.values.get("next"))
     oidc_available = _oidc_available()
     if request.method == "POST":
