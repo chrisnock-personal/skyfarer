@@ -54,9 +54,41 @@ class Parsers(unittest.TestCase):
             rss_item("Service is operating normally: [RESOLVED] Increased error rates"),
             rss_item("Informational message: Increased latencies"),
             rss_item("Old event", date="Mon, 01 Dec 2026 10:00:00 +0000"))
-        items = cs.parse_aws(raw, "eu-west-2", SINCE)
+        items = cs.parse_aws(raw, "eu-west-2", SINCE, NOW)
         self.assertEqual([i["state"] for i in items], ["resolved", "open"])
         self.assertEqual(items[0]["regions"], ["eu-west-2"])
+
+    def test_aws_groups_updates_until_resolved(self):
+        raw = rss(  # newest first, as AWS publishes them
+            rss_item("Service is operating normally: [RESOLVED] Elevated errors",
+                     date="Wed, 16 Dec 2026 11:00:00 +0000"),
+            rss_item("Informational message: Elevated errors",
+                     date="Wed, 16 Dec 2026 09:00:00 +0000"))
+        items = cs.parse_aws(raw, "us-east-1", SINCE, NOW)
+        self.assertEqual([i["state"] for i in items], ["resolved"])
+        self.assertEqual(items[0]["started"], "2026-12-16T09:00Z")
+        phrase = rss(rss_item("Update: Elevated errors", "The issue has been resolved and "
+                              "the service is operating normally."),
+                     rss_item("Elevated errors", date="Wed, 16 Dec 2026 08:00:00 +0000"))
+        self.assertEqual([i["state"] for i in cs.parse_aws(phrase, "us-east-1", SINCE, NOW)],
+                         ["resolved"])
+
+    def test_aws_open_events_ignore_the_window(self):
+        raw = rss(rss_item("Informational message: Degraded", date="Mon, 14 Dec 2026 10:00:00 +0000"),
+                  rss_item("Informational message: Ancient", date="Mon, 01 Dec 2026 10:00:00 +0000"))
+        items = cs.parse_aws(raw, "us-east-1", NOW, NOW)  # --hours 0
+        self.assertEqual([(i["state"], i["title"]) for i in items],
+                         [("open", "Informational message: Degraded")])
+
+    def test_hetzner_html_content(self):
+        markup = ("&lt;p&gt;Start: 2026-12-16T08:00:00+00:00&lt;/p&gt;&lt;p&gt;&lt;strong&gt;"
+                  "Resolved&lt;/strong&gt; All fine again.&lt;/p&gt;")
+        raw = ("<?xml version='1.0'?><feed xmlns='http://www.w3.org/2005/Atom'><title>H</title>"
+               "<entry><title>Network fault FSN1</title><updated>2026-12-16T09:00:00Z</updated>"
+               f"<content type='html'>{markup}</content></entry></feed>").encode()
+        items = cs.parse_hetzner(raw, ["FSN1"], upcoming=False, now=NOW)
+        self.assertEqual([i["state"] for i in items], ["resolved"])
+        self.assertIn("All fine again", items[0]["summary"])
 
     def test_azure_filters_region_and_mitigated(self):
         raw = rss(rss_item("Mitigated - Storage in UK South"),
@@ -138,6 +170,35 @@ class Parsers(unittest.TestCase):
                          [("open", True), ("resolved", False)])
         self.assertTrue(items[0]["summary"].startswith("in progress:"))
         self.assertEqual(len(cs.parse_hetzner(raw, [], upcoming=True, now=NOW)), 3)
+
+
+class UnreadableFeeds(unittest.TestCase):
+    """A feed that changed shape or broke mid-read must read as COULD NOT READ,
+    never as an all clear."""
+
+    def check(self, provider, body=None, error=None):
+        fetch = mock.Mock(return_value=body, side_effect=error)
+        with mock.patch.object(cs, "fetch", fetch):
+            return cs.check(provider, ["eu-west-2"], SINCE, NOW, False)
+
+    def test_changed_shapes(self):
+        cases = [("digitalocean", b"{}"), ("gcp", b'{"incidents": []}'),
+                 ("hetzner", b"<html><body>Status</body></html>"),
+                 ("ovh", b"<rss></rss>"), ("aws", b"<html><body>Moved</body></html>")]
+        for provider, body in cases:
+            with self.subTest(provider=provider):
+                result = self.check(provider, body)
+                self.assertFalse(result["ok"])
+                self.assertTrue(result["error"].startswith("unreadable feed"))
+
+    def test_unexpected_error_is_caught(self):
+        import http.client
+        result = self.check("azure", error=http.client.IncompleteRead(b"partial"))
+        self.assertEqual((result["ok"], result["error"]), (False, "unreadable feed (IncompleteRead)"))
+
+    def test_empty_feeds_are_still_fine(self):
+        self.assertTrue(self.check("aws", rss())["ok"])
+        self.assertTrue(self.check("digitalocean", b'{"incidents": [], "scheduled_maintenances": []}')["ok"])
 
 
 class ExitCodes(unittest.TestCase):

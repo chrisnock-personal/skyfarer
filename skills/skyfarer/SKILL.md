@@ -39,8 +39,10 @@ and an API token:
 - Install with `pipx install .` in the Skyfarer repo, or use the container
   image, which includes it.
 - Tokens are made by an admin under **Settings > API tokens**. For an agent,
-  use a *service account* with read scopes only, such as `incidents:read` and
-  `history:read`.
+  use a *service account* with read scopes only: `status:read`,
+  `incidents:read` and `history:read` cover the core tools; add
+  `deliveries:read` for `skyfarer_deliveries` and `poll-log:read` for
+  `skyfarer_poll_log`. A tool whose scope is missing returns 403.
 - Never ask the user to paste a token into chat. Have them put it in the MCP
   client config or `~/.config/skyfarer/config.toml`
   (`[profiles.NAME]` with `url` and `token`).
@@ -104,9 +106,10 @@ Started as `skyfarer-mcp --allow-writes`, the server adds:
   change before making it.
 - `skyfarer_test_channel` sends a real test notification to a real ticket
   queue or pager. Confirm the channel first.
-- `skyfarer_create_token` returns the new token once, in plain text. Hand it
-  to the user to store, don't repeat it elsewhere, and suggest the narrowest
-  scopes.
+- `skyfarer_create_token`: always pass explicit scopes, the narrowest that
+  do the job. It returns the new token once, in plain text. Tell the user to
+  put it straight into the MCP client config or `config.toml`, and don't
+  repeat it anywhere else.
 - Secrets are write-only: settings and webhooks report whether a secret is
   set, never its value. Don't try to read one back.
 - The token's own scopes and its user's role still apply, so a viewer token

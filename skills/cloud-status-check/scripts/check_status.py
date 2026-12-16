@@ -51,6 +51,8 @@ NAMES = {"aws": "AWS", "azure": "Azure", "gcp": "GCP", "ovh": "OVH",
 
 AWS_REGION = re.compile(r"^[a-z]{2}(?:-gov|-iso[a-z]*)?-[a-z]+-\d+$")
 AWS_RESOLVED = ("[resolved]", "service is operating normally")
+AWS_RESOLVED_PHRASES = ("the issue has been resolved",)
+AWS_STALE = timedelta(days=7)
 AZURE_RESOLVED = re.compile(r"^\s*(mitigated|resolved)\b", re.IGNORECASE)
 STATUSPAGE_LATEST = re.compile(
     r"</small>\s*(?:<br\s*/?>)?\s*<strong>([^<]+)</strong>", re.IGNORECASE)
@@ -130,26 +132,50 @@ def fetch(url: str) -> bytes:
 
 
 def rss_items(raw: bytes):
+    """Items of an RSS feed. Raises ValueError when the document is not RSS
+    with a channel, so a changed feed reads as unreadable, not as all clear."""
     root = ET.fromstring(raw)
+    if root.tag != "rss" or root.find("channel") is None:
+        raise ValueError("not an RSS feed with a channel")
     for node in root.iter("item"):
         yield {child.tag: (child.text or "") for child in node}
 
 
 # ─── Parsers: raw feed in, list of items out ────────────────────────────────
 
-def parse_aws(raw: bytes, region: str, since: datetime) -> list[dict]:
-    """One RSS feed per region; every update is a new entry, so keep the
-    ones from the window and mark those that say the event is over."""
+def aws_resolves(entry: dict) -> bool:
+    title, text = entry.get("title", "").lower(), clean(entry.get("description", "")).lower()
+    return (any(m in title for m in AWS_RESOLVED)
+            or any(p in text for p in AWS_RESOLVED_PHRASES))
+
+
+def parse_aws(raw: bytes, region: str, since: datetime, now: datetime) -> list[dict]:
+    """One RSS feed per region, a new entry for every update. Updates are
+    grouped oldest first into events, each closed by its resolving entry, so
+    an early "investigating" post does not stay open once the event is over.
+    Open events are always shown (unless untouched for AWS_STALE); resolved
+    ones only when they ended inside the window."""
+    entries = sorted(((parse_time(e.get("pubDate")) or now, e) for e in rss_items(raw)),
+                     key=lambda pair: pair[0])
+    events, current = [], []
+    for when, entry in entries:
+        current.append((when, entry))
+        if aws_resolves(entry):
+            events.append((current, "resolved"))
+            current = []
+    if current:
+        events.append((current, "open"))
     out = []
-    for entry in rss_items(raw):
-        when = parse_time(entry.get("pubDate"))
-        if when and when < since:
+    for updates, state in events:
+        first, (last_when, last) = updates[0][0], updates[-1]
+        if state == "resolved" and last_when < since:
             continue
-        title = entry.get("title", "")
-        state = "resolved" if any(m in title.lower() for m in AWS_RESOLVED) else "open"
-        out.append(item("AWS", title, state, [region],
-                        entry.get("link") or "https://health.aws.amazon.com/health/status",
-                        updated=when, summary=entry.get("description", "")))
+        if state == "open" and now - last_when > AWS_STALE:
+            continue
+        out.append(item("AWS", last.get("title", ""), state, [region],
+                        last.get("link") or "https://health.aws.amazon.com/health/status",
+                        started=first, updated=last_when,
+                        summary=last.get("description", "")))
     return out
 
 
@@ -172,8 +198,11 @@ def parse_gcp(raw: bytes, regions: list[str], since: datetime) -> list[dict]:
     """Structured incidents with location IDs and an `end` once over. Keeps
     open ones, and those that ended inside the window."""
     wanted = {r.lower() for r in regions}
+    incidents = json.loads(raw)
+    if not isinstance(incidents, list):
+        raise ValueError("GCP incidents feed is not a list")
     out = []
-    for incident in json.loads(raw):
+    for incident in incidents:
         end = parse_time(incident.get("end"))
         if end and end < since:
             continue
@@ -234,8 +263,11 @@ def parse_statuspage(name: str, base: str, raw: bytes, regions: list[str],
                      key: str, maintenance: bool) -> list[dict]:
     """Statuspage JSON (incidents/unresolved, scheduled-maintenances/active or
     upcoming). Regions are matched on component names and the title."""
+    data = json.loads(raw)
+    if not isinstance(data, dict) or not isinstance(data.get(key), list):
+        raise ValueError(f"Statuspage response has no {key} list")
     out = []
-    for entry in json.loads(raw).get(key) or []:
+    for entry in data[key]:
         components = [c.get("name", "") for c in entry.get("components") or []]
         title = entry.get("name") or ""
         matched = match_regions(regions, " | ".join([title, *components]))
@@ -265,12 +297,21 @@ def parse_hetzner(raw: bytes, regions: list[str], upcoming: bool,
     in each one's content."""
     out = []
     root = ET.fromstring(raw)
+    if root.tag != f"{ATOM}feed":
+        raise ValueError("not an Atom feed")
     for entry in root.iter(f"{ATOM}entry"):
         title = entry.findtext(f"{ATOM}title") or ""
         categories = [c.get("term", "") for c in entry.iter(f"{ATOM}category")]
         content = entry.find(f"{ATOM}content")
         paragraphs, words = [], []
-        if content is not None:
+        if content is not None and content.get("type") == "html":
+            # Escaped HTML: the markup is in the text, not in child elements.
+            markup = content.text or ""
+            words = [clean(w).lower() for w in re.findall(
+                r"<strong[^>]*>(.*?)</strong>", markup, re.IGNORECASE | re.DOTALL)]
+            paragraphs = [clean(p) for p in re.findall(
+                r"<p[^>]*>(.*?)</p>", markup, re.IGNORECASE | re.DOTALL)] or [clean(markup)]
+        elif content is not None:
             for node in content.iter():
                 text = " ".join(node.itertext()).strip()
                 if node.tag.endswith("}strong") or node.tag == "strong":
@@ -323,7 +364,7 @@ def check(provider: str, regions: list[str], since: datetime, now: datetime,
                 result["note"] = "only us-east-1 checked; pass --region for others"
             for region in aws_regions:
                 result["items"] += parse_aws(fetch(AWS_FEED.format(region=region)),
-                                             region, since)
+                                             region, since, now)
         elif provider == "azure":
             result["items"] = parse_azure(fetch(AZURE_FEED), regions)
         elif provider == "gcp":
@@ -347,6 +388,8 @@ def check(provider: str, regions: list[str], since: datetime, now: datetime,
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         result.update(ok=False, error=type(exc).__name__)
     except (ET.ParseError, ValueError, AttributeError, TypeError) as exc:
+        result.update(ok=False, error=f"unreadable feed ({type(exc).__name__})")
+    except Exception as exc:  # e.g. http.client.IncompleteRead: never crash the report
         result.update(ok=False, error=f"unreadable feed ({type(exc).__name__})")
     return result
 
@@ -404,7 +447,8 @@ def main(argv=None) -> int:
                         help="region codes or names to match, e.g. eu-west-2 'UK South' "
                              "europe-west2 GRA LON1 FSN1 (default: every region)")
     parser.add_argument("--hours", type=int, default=24,
-                        help="also show events resolved within this many hours (default 24)")
+                        help="also show events resolved within this many hours (default 24); "
+                             "open events are always shown")
     parser.add_argument("--upcoming", action="store_true",
                         help="include planned maintenance that has not started yet")
     parser.add_argument("--json", action="store_true", help="print JSON")

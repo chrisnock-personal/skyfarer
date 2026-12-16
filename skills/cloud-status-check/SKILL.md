@@ -39,7 +39,7 @@ python3 scripts/check_status.py --json          # every provider, every region
 |---|---|
 | `--provider` | One or more of `aws azure gcp ovh digitalocean linode cloudflare scaleway hetzner`. Default: all. |
 | `--region` | Region codes or names to match. Default: every region. |
-| `--hours N` | Also show events resolved in the last N hours (default 24). Use it when the problem has already stopped. |
+| `--hours N` | Also show events resolved in the last N hours (default 24). Use it when the problem has already stopped. Open events always show, whatever N is. |
 | `--upcoming` | Include planned maintenance that hasn't started yet. |
 | `--json` | Structured output for further processing. |
 
@@ -103,6 +103,12 @@ provider's latest words and a link to the status page:
 - Some feeds are short-lived: Azure and Hetzner list only current events, and
   DigitalOcean, Linode, Cloudflare and Scaleway only unresolved and active
   ones, so recently resolved events show only for AWS, Google Cloud and OVH.
+- AWS posts each update as a new entry. The script groups them into events,
+  each ending with its resolving update, and reports one line per event. Two
+  events in the same region at the same time are merged. An AWS event with no
+  update for 7 days is treated as stale and not shown.
+- A feed that fails part way, or comes back in an unexpected shape (a changed
+  format, an error page), reads as `COULD NOT READ`, never as all clear.
 - Account-specific problems (one account's quota, billing or a single VM) are
   not on public status pages. Use the provider's personal health dashboard for
   those.
