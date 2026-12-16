@@ -28,6 +28,16 @@ jobs:
       - name: Run tests
         run: python -m unittest discover tests -q
 
+  skill-scripts:
+    # The skill scripts claim Python 3.9+ and need only the standard library.
+    name: skill scripts (Python 3.9)
+    runs-on: ubuntu-latest
+    container: python:3.9-slim
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the skill script tests
+        run: python -m unittest tests.test_skill_check_status -v
+
   docker-build:
     name: Docker image
     runs-on: ubuntu-latest

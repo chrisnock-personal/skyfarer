@@ -196,6 +196,11 @@ tools by default; `--allow-writes` adds the admin tools. It reads the same
 `SKYFARER_URL` / `SKYFARER_TOKEN` and profile as the CLI. See
 [docs/mcp.md](docs/mcp.md) for client configuration and the tool list.
 
+Two agent skills live in [skills/](skills/README.md): `skyfarer` teaches an
+agent to use the MCP server and CLI, and `cloud-status-check` is a standalone
+one-off check of the same public status feeds, for when no Skyfarer is
+running. Copy either folder into your agent's skills directory.
+
 For an unattended first install, set `SKYFARER_BOOTSTRAP_ADMIN_NAME`,
 `SKYFARER_BOOTSTRAP_ADMIN_EMAIL` and either
 `SKYFARER_BOOTSTRAP_ADMIN_PASSWORD` (the admin can sign in immediately) or
