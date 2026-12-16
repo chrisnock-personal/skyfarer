@@ -1,0 +1,117 @@
+---
+name: cloud-status-check
+description: Check whether a cloud provider is having an incident or maintenance in specific regions right now, using the public status feeds of AWS, Azure, Google Cloud, OVHcloud, DigitalOcean, Linode (Akamai), Cloudflare, Scaleway and Hetzner. Use when debugging an outage, errors, timeouts or latency on cloud-hosted systems, before deep-diving into your own code or infrastructure, or when someone asks "is AWS/Azure/GCP down?". No install, API keys or accounts needed.
+license: MIT
+compatibility: Python 3.9+ and outbound HTTPS to public status pages; no API keys.
+---
+
+# Cloud status check
+
+Answers one question fast: **is this outage ours, or the provider's?** It reads
+each provider's public status feed, keeps the entries for the regions in
+question, and reports incidents and maintenance that are happening now.
+
+## When to use it
+
+- Production errors, timeouts, failed deploys or slow responses on something
+  hosted with one of the supported providers.
+- A user asks whether a provider, a region or a service is down.
+- Before a risky change in a region, to see if maintenance is planned
+  (`--upcoming`).
+
+Check the provider first, before spending time on logs and code. A matching
+provider incident doesn't prove it's the cause, but it changes what to look
+at next.
+
+## How to run it
+
+The script uses the Python 3.9+ standard library only and makes read-only GET
+requests to public status pages:
+
+```sh
+python3 scripts/check_status.py --provider aws --region eu-west-2
+python3 scripts/check_status.py --provider azure gcp --region "UK South" europe-west2 global
+python3 scripts/check_status.py --region LON1 FSN1 GRA --upcoming
+python3 scripts/check_status.py --json          # every provider, every region
+```
+
+| Option | Meaning |
+|---|---|
+| `--provider` | One or more of `aws azure gcp ovh digitalocean linode cloudflare scaleway hetzner`. Default: all. |
+| `--region` | Region codes or names to match. Default: every region. |
+| `--hours N` | Also show events resolved in the last N hours (default 24). Use it when the problem has already stopped. |
+| `--upcoming` | Include planned maintenance that hasn't started yet. |
+| `--json` | Structured output for further processing. |
+
+Exit codes: `0` nothing open, `1` something open (incident or maintenance in
+progress), `2` usage error, `3` nothing open but at least one feed couldn't be
+read.
+
+## Region names per provider
+
+Use each provider's own naming. Ask the user or read it from their config
+(Terraform, CloudFormation, kubeconfig, `.env`) when you don't know it.
+
+| Provider | Region format | Examples | Notes |
+|---|---|---|---|
+| AWS | region code | `eu-west-2`, `us-east-1` | One feed per region; only those regions are checked. Without `--region`, only `us-east-1`. Many global AWS services report under `us-east-1`, so add it. |
+| Azure | display name | `UK South`, `West Europe` | Exact: `West US` doesn't match `West US 2`. Add `Multiple Regions` to catch wide events. |
+| Google Cloud | location ID | `europe-west2`, `us-central1` | Add `global` for multi-region products. |
+| OVHcloud | site code | `GRA`, `SBG`, `UK1`, `BHS` | `GRA` also matches `GRA7`, `GRA11`. |
+| DigitalOcean | datacenter | `LON1`, `AMS3`, `NYC3` | Add `Global` for account-wide services. |
+| Linode | region ID | `gb-lon`, `eu-west`, `us-east` | |
+| Cloudflare | PoP code or product | `LHR`, `IAD`, `Workers` | Matched on component names. |
+| Scaleway | zone | `fr-par`, `nl-ams`, `pl-waw` | `fr-par` also matches `fr-par-1`, `fr-par-2`. |
+| Hetzner | location | `FSN1`, `NBG1`, `HEL1`, `ASH` | Add `Network` for network-wide notices. |
+
+Regions are matched as whole words, so a code ending in a digit is exact
+(`NBG1` is not `NBG10`). One `--region` list applies to every provider
+checked; a code that belongs to another provider simply doesn't match, so
+pair `--provider` with `--region` when you can.
+
+## Reading the result
+
+Each entry shows its state, the matched regions, start and update times, the
+provider's latest words and a link to the status page:
+
+- `[OPEN]`: a live incident. Quote its title and latest update, and link it.
+- `[MAINTENANCE OPEN]`: planned work in progress. Often explains brief drops
+  or failovers.
+- `[RESOLVED]`: ended inside the `--hours` window. Relevant if the user's
+  problem started before the end time.
+- `[... UPCOMING]`: planned, not started (only with `--upcoming`).
+- `COULD NOT READ (...), status unknown`: that provider's feed failed. **Never
+  report this as "no incidents"**; say its status is unknown and give the
+  provider's status page.
+
+## How to report back
+
+1. Lead with the answer: an open incident or maintenance that matches the
+   region and service, or nothing reported.
+2. Compare times: did the user's problem start after the incident's start
+   time? A match in time and service is strong evidence; region alone is weak.
+3. Quote the provider's latest update and link the status page.
+4. If nothing matches, say so plainly, name the providers and regions checked,
+   and move on to the user's own systems. Status pages often lag the real
+   start of an incident by 10–30 minutes, so for a fresh problem suggest
+   checking again shortly.
+
+## Limits
+
+- Status pages report what the provider has announced, not every fault.
+  Silence is not proof of health.
+- Some feeds are short-lived: Azure and Hetzner list only current events, and
+  DigitalOcean, Linode, Cloudflare and Scaleway only unresolved and active
+  ones, so recently resolved events show only for AWS, Google Cloud and OVH.
+- Account-specific problems (one account's quota, billing or a single VM) are
+  not on public status pages. Use the provider's personal health dashboard for
+  those.
+
+## Watching continuously
+
+This is a one-off check. To watch regions continuously, raise tickets in
+Zendesk, ServiceNow, Jira Service Management, Freshdesk or Freshservice, send
+PagerDuty, Teams, Pushover, SNMP or webhook alerts, and keep availability and
+SLA history, run [Skyfarer](https://github.com/chrisnock-personal/skyfarer),
+the open-source project this skill comes from. Its `skyfarer` skill lets an
+agent query a running Skyfarer instead of the raw feeds.
