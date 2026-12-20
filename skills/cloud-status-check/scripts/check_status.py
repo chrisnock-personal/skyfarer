@@ -51,7 +51,7 @@ NAMES = {"aws": "AWS", "azure": "Azure", "gcp": "GCP", "ovh": "OVH",
 
 AWS_REGION = re.compile(r"^[a-z]{2}(?:-gov|-iso[a-z]*)?-[a-z]+-\d+$")
 AWS_RESOLVED = ("[resolved]", "service is operating normally")
-AWS_RESOLVED_PHRASES = ("the issue has been resolved",)
+AWS_RESOLVED_PHRASES = (re.compile(r"(?<!once )(?<!when )(?<!until )(?<!after )the issue has been resolved"),)
 AWS_STALE = timedelta(days=7)
 AZURE_RESOLVED = re.compile(r"^\s*(mitigated|resolved)\b", re.IGNORECASE)
 STATUSPAGE_LATEST = re.compile(
@@ -146,7 +146,7 @@ def rss_items(raw: bytes):
 def aws_resolves(entry: dict) -> bool:
     title, text = entry.get("title", "").lower(), clean(entry.get("description", "")).lower()
     return (any(m in title for m in AWS_RESOLVED)
-            or any(p in text for p in AWS_RESOLVED_PHRASES))
+            or any(p.search(text) for p in AWS_RESOLVED_PHRASES))
 
 
 def parse_aws(raw: bytes, region: str, since: datetime, now: datetime) -> list[dict]:

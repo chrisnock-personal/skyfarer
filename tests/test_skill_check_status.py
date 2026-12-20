@@ -73,6 +73,13 @@ class Parsers(unittest.TestCase):
         self.assertEqual([i["state"] for i in cs.parse_aws(phrase, "us-east-1", SINCE, NOW)],
                          ["resolved"])
 
+    def test_aws_promise_of_resolution_is_not_resolved(self):
+        raw = rss(rss_item("Informational message: Elevated errors",
+                           "We will provide an update once the issue has been resolved.",
+                           date="Wed, 16 Dec 2026 09:00:00 +0000"))
+        items = cs.parse_aws(raw, "us-east-1", SINCE, NOW)
+        self.assertEqual([i["state"] for i in items], ["open"])
+
     def test_aws_open_events_ignore_the_window(self):
         raw = rss(rss_item("Informational message: Degraded", date="Mon, 14 Dec 2026 10:00:00 +0000"),
                   rss_item("Informational message: Ancient", date="Mon, 01 Dec 2026 10:00:00 +0000"))
