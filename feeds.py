@@ -166,7 +166,7 @@ STATUSPAGE_DONE = {"resolved", "completed", "postmortem"}
 # AWS marks the end of an event in the title ("Informational message:
 # [RESOLVED] ...", "Service is operating normally: [RESOLVED] ...").
 RESOLVED_TITLE_MARKERS = ("[resolved]", "service is operating normally")
-RESOLVED_PHRASES = ("the issue has been resolved",)
+RESOLVED_PHRASES = (re.compile(r"(?<!once )(?<!when )(?<!until )(?<!after )the issue has been resolved"),)
 
 # Azure's end state is a title prefix ("Mitigated - ..."). The feed only lists
 # events in progress, so an entry can also just disappear when one ends.
@@ -346,7 +346,7 @@ def _is_resolved(entry) -> bool:
     title = entry.get("title", "").lower()
     text = _clean(entry.get("summary", entry.get("description", ""))).lower()
     return (any(marker in title for marker in RESOLVED_TITLE_MARKERS)
-            or any(phrase in text for phrase in RESOLVED_PHRASES))
+            or any(phrase.search(text) for phrase in RESOLVED_PHRASES))
 
 
 # ─── AWS, OVH, Azure, Google Cloud ──────────────────────────────────────────
