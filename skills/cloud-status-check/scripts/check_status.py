@@ -76,10 +76,26 @@ AWS_GENERIC_WORDS = frozenset("""
     impact incident incidents increased increase increasing
     informational intermittent issue issues it its latency latencies
     maintenance message monitoring normal normally notice of on once operating
-    or our outage outages partial partially performance problem problems rate
+    operational or our outage outages partial partially performance problem problems rate
     rates resolution resolved restored service services slow some status the
     their this timeouts to unavailable update updates users was were will with
 """.split())
+# Where an event is does not say what it is: two services in one region share
+# all of these words.
+AWS_PLACE_WORDS = frozenset("""
+    in region regions availability zone zones az azs single multiple global
+    us eu ap sa ca me af il mx cn gov east west north south central northeast
+    southeast northwest southwest n virginia ohio california oregon canada
+    calgary mexico sao paulo ireland london paris frankfurt stockholm milan
+    spain zurich tel aviv israel bahrain uae cape town africa europe asia
+    pacific middle mumbai hyderabad singapore sydney melbourne jakarta
+    malaysia thailand taipei hong kong tokyo osaka seoul
+""".split())
+AWS_ZONE_ID = re.compile(r"\b[a-z]{3,4}\d-az\d+\b", re.IGNORECASE)
+# Names that a dropped or shared word would make look like another service
+# ("api" is generic; Amazon Connect is not Direct Connect).
+AWS_JOINED_NAMES = ((re.compile(r"\bapi\s+gateway\b", re.IGNORECASE), "apigateway"),
+                    (re.compile(r"\bdirect\s+connect\b", re.IGNORECASE), "directconnect"))
 AWS_STALE = timedelta(days=7)
 AZURE_RESOLVED = re.compile(r"^\s*(mitigated|resolved)\b", re.IGNORECASE)
 STATUSPAGE_LATEST = re.compile(
@@ -178,23 +194,28 @@ def aws_resolves(entry: dict) -> bool:
 
 
 def aws_event_words(title: str) -> set[str]:
-    """The distinctive words of a title: status wording and prefixes removed.
+    """The distinctive words of a title: status wording, prefixes and places
+    removed.
     The generic words barely change; AWS's services do, so anything left is
     meaningful even if we have not seen that service before."""
     text = AWS_TITLE_PREFIX.sub("", clean(title))
-    text = AWS_STATUS_TAG.sub("", text)
+    text = AWS_ZONE_ID.sub("", AWS_STATUS_TAG.sub("", text))
+    for pattern, joined in AWS_JOINED_NAMES:
+        text = pattern.sub(joined, text)
     return {word for word in re.findall(r"[a-z0-9]+", text.lower())
-            if word not in AWS_GENERIC_WORDS}
+            if word not in AWS_GENERIC_WORDS and word not in AWS_PLACE_WORDS
+            and not word.isdigit()}
 
 
 def aws_same_event(words: set[str], group_words: set[str], *, resolving: bool,
                    open_count: int) -> bool:
-    """Whether an update belongs to an open event. Both named: only if the
-    names overlap. Neither named: the same event. Only one named: a plain
+    """Whether an update belongs to an open event. Both named: only if one
+    name contains the other, since services share single words (Elastic Load
+    Balancing, Elastic Container Service). Neither named: the same event. Only one named: a plain
     closing post may end it only when it is the sole open event. Otherwise
     stay open, because a stale OPEN is cheaper than a wrong all clear."""
     if words and group_words:
-        return bool(words & group_words)
+        return words <= group_words or group_words <= words
     if not words and not group_words:
         return True
     return bool(resolving and not words and open_count == 1)

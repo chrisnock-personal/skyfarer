@@ -137,6 +137,49 @@ class Parsers(unittest.TestCase):
                 self.assertEqual([i["title"] for i in items if i["state"] == "open"],
                                  [opening], items)
 
+    def test_aws_one_shared_word_does_not_close_another_event(self):
+        for opening, closing in (
+            ("EC2 Connectivity Issues in us-east-1", "[RESOLVED] S3 Elevated Errors in us-east-1"),
+            ("EC2 Issues in a single Availability Zone",
+             "[RESOLVED] RDS Issues in a single Availability Zone"),
+            ("EC2 Issues (use1-az4)", "[RESOLVED] RDS Issues (use1-az4)"),
+            ("Operational issue - Amazon EC2 (N. Virginia)",
+             "[RESOLVED] Operational issue - AWS Lambda (N. Virginia)"),
+            ("Elastic Load Balancing Errors", "[RESOLVED] Elastic Container Service Errors"),
+            ("Simple Queue Service Errors", "[RESOLVED] Simple Storage Service Errors"),
+            ("Cognito Sign-in Errors", "[RESOLVED] Console Sign-in Errors"),
+            ("API Gateway Errors", "[RESOLVED] Storage Gateway Errors"),
+            ("Direct Connect Issues", "[RESOLVED] Amazon Connect Issues"),
+        ):
+            with self.subTest(opening=opening, closing=closing):
+                raw = rss(rss_item(closing, date="Wed, 16 Dec 2026 11:00:00 +0000"),
+                          rss_item(opening, date="Wed, 16 Dec 2026 09:00:00 +0000"))
+                items = cs.parse_aws(raw, "us-east-1", SINCE, NOW)
+                self.assertEqual([i["title"] for i in items if i["state"] == "open"],
+                                 [opening], items)
+
+    def test_aws_update_does_not_merge_two_services(self):
+        raw = rss(
+            rss_item("[RESOLVED] Elastic Container Service Errors",
+                     date="Wed, 16 Dec 2026 11:00:00 +0000"),
+            rss_item("Elastic Container Service Errors", date="Wed, 16 Dec 2026 10:00:00 +0000"),
+            rss_item("Elastic Load Balancing Errors", date="Wed, 16 Dec 2026 09:00:00 +0000"))
+        items = cs.parse_aws(raw, "us-east-1", SINCE, NOW)
+        self.assertEqual([i["title"] for i in items if i["state"] == "open"],
+                         ["Elastic Load Balancing Errors"], items)
+
+    def test_aws_same_name_with_more_or_fewer_words_closes_the_event(self):
+        for opening, closing in (
+            ("EC2 Connectivity Issues", "[RESOLVED] EC2 Connectivity Issues in us-east-1"),
+            ("EC2 Instance Launch Failures", "[RESOLVED] Increased EC2 Launch Errors"),
+            ("Lambda Invoke Errors", "Service is operating normally: [RESOLVED] Lambda Errors"),
+        ):
+            with self.subTest(opening=opening, closing=closing):
+                raw = rss(rss_item(closing, date="Wed, 16 Dec 2026 11:00:00 +0000"),
+                          rss_item(opening, date="Wed, 16 Dec 2026 09:00:00 +0000"))
+                items = cs.parse_aws(raw, "us-east-1", SINCE, NOW)
+                self.assertEqual([i["state"] for i in items], ["resolved"], items)
+
     def test_aws_generic_reword_between_updates_keeps_one_event(self):
         raw = rss(
             rss_item("[RESOLVED] Increased API Error Rates",

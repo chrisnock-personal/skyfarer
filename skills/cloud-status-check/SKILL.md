@@ -109,12 +109,15 @@ provider's latest words and a link to the status page:
 - AWS posts each update as a new entry. The script groups them into events by
   their distinctive words and reports one line per event. Status wording
   such as `increased`, `elevated`, `error rates`, `Service disruption:` and
-  `[RESOLVED]` is ignored, so adding more status wording to a title does not
-  split the event. Events whose names share no words stay apart: a Cognito
-  resolution does not close EC2, including services that are not on any
-  list. A plain closing post with no name ends a named event only when it is
-  the only open event in the region; when in doubt the event stays `OPEN`.
-  An AWS event with no update for 7 days is treated as stale and not shown.
+  `[RESOLVED]` is ignored, and so are places such as `us-east-1`, so adding
+  them to a title does not split the event. Two named posts are the same event
+  only when one name contains the other: `EC2 Launch` closes `EC2 Instance
+  Launch`, but Elastic Container Service does not close Elastic Load
+  Balancing. A plain closing post with no name ends a named event only when it
+  is the only open event in the region. When in doubt the event stays `OPEN`,
+  so one whose name changes completely (`Elastic Compute Cloud` to `EC2`) can
+  stay `OPEN` after it is over. An AWS event with no update for 7 days is
+  treated as stale and not shown.
 - A feed that fails part way, or comes back in an unexpected shape (a changed
   format, an error page), reads as `COULD NOT READ`, never as all clear.
 - Account-specific problems (one account's quota, billing or a single VM) are
