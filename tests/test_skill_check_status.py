@@ -242,21 +242,34 @@ class Parsers(unittest.TestCase):
         self.assertEqual(items[0]["link"], "https://status.cloud.google.com/incidents/a")
         self.assertIn("Compute Engine: Investigating", items[0]["summary"])
 
-    def test_ovh_reads_newest_status_label(self):
+    def test_ovh_history_gives_only_what_finished_recently(self):
         done = ("<p><small>Dec 15</small><br><strong>Resolved</strong> - fixed</p>"
                 "<p><small>Dec 15</small><br><strong>Investigating</strong> - looking</p>")
         live = "<p><small>Dec 16</small><br><strong>Investigating</strong> - looking</p>"
-        planned = ("<p><strong>THIS IS A SCHEDULED EVENT Jan 11</strong></p>"
-                   "<p><small>Dec 9</small><br><strong>Scheduled</strong> - planned</p>")
         raw = rss(rss_item("[UK1][Public Cloud] - incident", done),
-                  rss_item("[GRA][Storage] - incident", live),
-                  rss_item("[GRA][Compute] - image end of life", planned))
-        items = cs.parse_ovh(raw, ["GRA", "UK1"], SINCE, upcoming=False)
-        self.assertEqual([(i["regions"], i["state"]) for i in items],
-                         [(["UK1"], "resolved"), (["GRA"], "open")])
-        with_upcoming = cs.parse_ovh(raw, ["GRA"], SINCE, upcoming=True)
-        self.assertEqual(with_upcoming[-1]["state"], "upcoming")
-        self.assertTrue(with_upcoming[-1]["maintenance"])
+                  rss_item("[UK1][Public Cloud] - old", done, date="Mon, 01 Dec 2026 10:00:00 +0000"),
+                  rss_item("[BHS][Public Cloud] - elsewhere", done),
+                  rss_item("[GRA][Storage] - incident", live))
+        items = cs.parse_ovh_history(raw, "https://ovh.test", ["GRA", "UK1"], SINCE)
+        self.assertEqual([(i["title"], i["state"]) for i in items],
+                         [("[UK1][Public Cloud] - incident", "resolved")])
+
+    def test_ovh_summary_gives_old_incidents_and_maintenance(self):
+        raw = json.dumps({
+            "incidents": [{"id": "p", "name": "[GLOBAL][Databases] - PostgreSQL 18",
+                           "status": "identified", "started_at": "2026-03-30T12:36:18Z",
+                           "components": [{"name": "GRA"}]}],
+            "scheduled_maintenances": [
+                {"id": "c", "name": "[GRA][Storage] - Cold Archive", "status": "in_progress",
+                 "scheduled_for": "2026-12-02T09:00:00Z"},
+                {"id": "f", "name": "[GRA][Compute] - later", "status": "scheduled",
+                 "scheduled_for": "2027-01-11T10:00:00Z"}]}).encode()
+        items = cs.parse_ovh(raw, "https://ovh.test", ["GRA"], False, NOW)
+        self.assertEqual([(i["link"], i["state"], i["maintenance"]) for i in items],
+                         [("https://ovh.test/incidents/p", "open", False),
+                          ("https://ovh.test/incidents/c", "open", True)])
+        items = cs.parse_ovh(raw, "https://ovh.test", ["GRA"], True, NOW)
+        self.assertEqual(items[-1]["state"], "upcoming")
 
     def test_statuspage_matches_components_not_body(self):
         raw = json.dumps({"incidents": [
@@ -328,7 +341,7 @@ class UnreadableFeeds(unittest.TestCase):
             with self.subTest(provider=provider):
                 result = self.check(provider, body)
                 self.assertFalse(result["ok"])
-                self.assertTrue(result["error"].startswith("unreadable feed"))
+                self.assertIn("unreadable feed", result["error"])
 
     def test_unexpected_error_is_caught(self):
         import http.client
@@ -393,6 +406,32 @@ class PartialReads(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("COULD NOT READ (maintenance: TimeoutError)", out)
         self.assertIn("[OPEN] LON1 network", out)
+
+    def test_ovh_reads_every_page_and_names_the_one_that_fails(self):
+        def fetch(url):
+            if "web-cloud" in url:
+                raise TimeoutError
+            if url.endswith(".rss"):
+                return rss()
+            incidents = [{"id": "v", "name": "[Global] - VPS incident", "status": "identified"}]
+            return json.dumps({"incidents": incidents if "bare-metal" in url else [],
+                               "scheduled_maintenances": []}).encode()
+        code, out = self.run_main(fetch, "--provider", "ovh")
+        self.assertEqual(code, 1)
+        self.assertIn("VPS incident", out)
+        self.assertIn("Web Cloud: TimeoutError", out)
+
+    def test_wrong_region_names_are_pointed_out(self):
+        def missing(url):
+            raise cs.urllib.error.HTTPError(url, 404, "Not Found", None, io.BytesIO())
+        code, out = self.run_main(missing, "--provider", "aws", "--region", "zz-nowhere-9")
+        self.assertEqual(code, 3)
+        self.assertIn("is zz-nowhere-9 a real AWS region?", out)
+        code, out = self.run_main(lambda url: rss(), "--provider", "azure", "--region", "Nowhere")
+        self.assertEqual(code, 0)
+        self.assertIn("not checked: a mistyped", out)
+        code, out = self.run_main(lambda url: rss(), "--provider", "azure")
+        self.assertNotIn("mistyped", out)
 
     def test_reworded_aws_closing_post_is_not_an_open_incident(self):
         def stamp(hours_ago):

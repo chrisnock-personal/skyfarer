@@ -46,6 +46,7 @@ python3 scripts/check_status.py --json          # every provider, every region
 Exit codes: `0` nothing open, `1` something open (incident or maintenance in
 progress), `2` usage error, `3` nothing open but at least one feed couldn't be
 read, or a provider you named was skipped (AWS without a valid region code).
+When you check every provider, a skipped AWS is only shown in the text.
 
 ## Region names per provider
 
@@ -57,17 +58,22 @@ Use each provider's own naming. Ask the user or read it from their config
 | AWS | region code | `eu-west-2`, `us-east-1` | One feed per region; only those regions are checked. Without `--region`, only `us-east-1`. Many global AWS services report under `us-east-1`, so add it. |
 | Azure | display name | `UK South`, `West Europe` | Exact: `West US` doesn't match `West US 2`. Add `Multiple Regions` to catch wide events. |
 | Google Cloud | location ID | `europe-west2`, `us-central1` | Add `global` for multi-region products. |
-| OVHcloud | site code | `GRA`, `SBG`, `UK1`, `BHS` | `GRA` also matches `GRA7`, `GRA11`. |
+| OVHcloud | site code | `GRA`, `SBG`, `UK1`, `BHS` | `GRA` also matches `GRA7`, `GRA11`. Add `Global` for events that name no site. |
 | DigitalOcean | datacenter | `LON1`, `AMS3`, `NYC3` | Add `Global` for account-wide services. |
 | Linode | region ID | `gb-lon`, `eu-west`, `us-east` | |
 | Cloudflare | PoP code or product | `LHR`, `IAD`, `Workers` | Matched on component names. |
 | Scaleway | zone | `fr-par`, `nl-ams`, `pl-waw` | `fr-par` also matches `fr-par-1`, `fr-par-2`. |
-| Hetzner | location | `FSN1`, `NBG1`, `HEL1`, `ASH` | Add `Network` for network-wide notices. |
+| Hetzner | location | `FSN1`, `NBG1`, `HEL1`, `ASH` | Add `Network` for network-wide notices, and the short form (`FSN`), which some notices use. |
 
 Regions are matched as whole words, so a code ending in a digit is exact
 (`NBG1` is not `NBG10`). One `--region` list applies to every provider
 checked; a code that belongs to another provider simply doesn't match, so
 pair `--provider` with `--region` when you can.
+
+The script doesn't know which regions exist. A mistyped name (`UK Suoth`)
+gives "nothing reported" and exit code `0`, so check the spelling before you
+report an all clear. AWS is the exception: it has one feed per region, so a
+region that doesn't exist reads as `COULD NOT READ (HTTP 404, ...)`.
 
 ## Reading the result
 
@@ -101,6 +107,9 @@ provider's latest words and a link to the status page:
 
 ## Limits
 
+- OVHcloud has five status pages (Public Cloud, Bare Metal, Hosted Private
+  Cloud, Network, Web Cloud). The script reads all of them. Some OVH incidents
+  stay open for weeks, so compare the start time with the user's problem.
 - Status pages report what the provider has announced, not every fault.
   Silence is not proof of health.
 - Some feeds are short-lived: Azure and Hetzner list only current events, and
