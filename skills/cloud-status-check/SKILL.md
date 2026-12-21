@@ -107,9 +107,13 @@ provider's latest words and a link to the status page:
   DigitalOcean, Linode, Cloudflare and Scaleway only unresolved and active
   ones, so recently resolved events show only for AWS, Google Cloud and OVH.
 - AWS posts each update as a new entry. The script groups them into events,
-  each ending with its resolving update, and reports one line per event. Two
-  events in the same region at the same time are merged. An AWS event with no
-  update for 7 days is treated as stale and not shown.
+  each ending with its resolving update, and reports one line per event.
+  Status prefixes such as `Informational message:`, `Service disruption:`
+  and `Service impact:`, and tags like `[RESOLVED]`, are ignored when
+  matching, so a reworded closing post still ends the event. A closing post
+  naming another AWS service (S3 rather than EC2) leaves that event open;
+  a generic closing post can end more than one event in the same region.
+  An AWS event with no update for 7 days is treated as stale and not shown.
 - A feed that fails part way, or comes back in an unexpected shape (a changed
   format, an error page), reads as `COULD NOT READ`, never as all clear.
 - Account-specific problems (one account's quota, billing or a single VM) are
