@@ -52,7 +52,15 @@ NAMES = {"aws": "AWS", "azure": "Azure", "gcp": "GCP", "ovh": "OVH",
 
 AWS_REGION = re.compile(r"^[a-z]{2}(?:-gov|-iso[a-z]*)?-[a-z]+-\d+$")
 AWS_RESOLVED = ("[resolved]", "service is operating normally")
-AWS_RESOLVED_PHRASES = (re.compile(r"(?<!once )(?<!when )(?<!until )(?<!after )the issue has been resolved"),)
+AWS_RESOLVED_PHRASES = (re.compile(
+    r"(?<!once )(?<!when )(?<!until )(?<!after )the issue has been resolved"
+    r"(?!\s*,?\s*(?:for\s+(?:some|a\s+subset|certain|several|many|most)\b"
+    r"|in\s+(?:some|certain)\b"
+    r"|(?:but|however|although|though|while|except|partially|only)\b))"),)
+AWS_TITLE_PREFIX = re.compile(
+    r"^\s*(?:informational message|service is operating normally|update)\s*:\s*",
+    re.IGNORECASE)
+AWS_STATUS_TAG = re.compile(r"\[[^\]]+\]", re.IGNORECASE)
 AWS_STALE = timedelta(days=7)
 AZURE_RESOLVED = re.compile(r"^\s*(mitigated|resolved)\b", re.IGNORECASE)
 STATUSPAGE_LATEST = re.compile(
@@ -150,22 +158,35 @@ def aws_resolves(entry: dict) -> bool:
             or any(p.search(text) for p in AWS_RESOLVED_PHRASES))
 
 
+def aws_event_key(title: str) -> str:
+    """What an AWS title is about, without the status words around it. AWS
+    posts a new entry for every update and rewords the title as an event goes
+    on, so entries are grouped by subject: a resolved S3 post must not close
+    a still-open EC2 event in the same region feed."""
+    text = AWS_TITLE_PREFIX.sub("", clean(title))
+    text = AWS_STATUS_TAG.sub("", text)
+    return re.sub(r"\s+", " ", text).strip().lower() or "(no title)"
+
+
 def parse_aws(raw: bytes, region: str, since: datetime, now: datetime) -> list[dict]:
-    """One RSS feed per region, a new entry for every update. Updates are
-    grouped oldest first into events, each closed by its resolving entry, so
-    an early "investigating" post does not stay open once the event is over.
-    Open events are always shown (unless untouched for AWS_STALE); resolved
-    ones only when they ended inside the window."""
+    """One RSS feed per region, a new entry for every update. Updates about
+    the same service are grouped oldest first into events, each closed by its
+    resolving entry, so an early "investigating" post does not stay open once
+    the event is over, and an unrelated service stays open. Open events are
+    always shown (unless untouched for AWS_STALE); resolved ones only when
+    they ended inside the window."""
     entries = sorted(((parse_time(e.get("pubDate")) or now, e) for e in rss_items(raw)),
                      key=lambda pair: pair[0])
-    events, current = [], []
+    events, current = [], {}
     for when, entry in entries:
-        current.append((when, entry))
+        key = aws_event_key(entry.get("title", ""))
+        group = current.setdefault(key, [])
+        group.append((when, entry))
         if aws_resolves(entry):
-            events.append((current, "resolved"))
-            current = []
-    if current:
-        events.append((current, "open"))
+            events.append((group, "resolved"))
+            del current[key]
+    events += [(group, "open") for group in current.values()]
+    events.sort(key=lambda pair: pair[0][0][0])
     out = []
     for updates, state in events:
         first, (last_when, last) = updates[0][0], updates[-1]
@@ -264,9 +285,12 @@ def parse_ovh(raw: bytes, regions: list[str], since: datetime,
 
 
 def parse_statuspage(name: str, base: str, raw: bytes, regions: list[str],
-                     key: str, maintenance: bool) -> list[dict]:
+                     key: str, maintenance: bool,
+                     now: datetime | None = None) -> list[dict]:
     """Statuspage JSON (incidents/unresolved, scheduled-maintenances/active or
-    upcoming). Regions are matched on component names and the title."""
+    upcoming). Regions are matched on component names and the title. A
+    maintenance still labelled "scheduled" after its start time has passed is
+    treated as in progress, not as future work."""
     data = json.loads(raw)
     if not isinstance(data, dict) or not isinstance(data.get(key), list):
         raise ValueError(f"Statuspage response has no {key} list")
@@ -281,8 +305,12 @@ def parse_statuspage(name: str, base: str, raw: bytes, regions: list[str],
         updates = entry.get("incident_updates") or []
         latest = clean(updates[0].get("body", "")) if updates else ""
         if maintenance:
-            state = "upcoming" if status == "scheduled" else "open"
             started = parse_time(entry.get("scheduled_for"))
+            # Statuspage can leave a maintenance labelled "scheduled" after
+            # its start time has passed. It is being carried out now, so it
+            # must not read as future work (or as an all clear).
+            begun = started is not None and started <= (now or datetime.now(timezone.utc))
+            state = "open" if begun or status != "scheduled" else "upcoming"
         else:
             state = "resolved" if status in DONE else "open"
             started = parse_time(entry.get("started_at") or entry.get("created_at"))
@@ -399,7 +427,7 @@ def check(provider: str, regions: list[str], since: datetime, now: datetime,
         for label, path, key, maintenance in paths:
             feeds.append((label, f"{base}/api/v2/{path}",
                           lambda raw, key=key, maintenance=maintenance: parse_statuspage(
-                              name, base, raw, regions, key, maintenance)))
+                              name, base, raw, regions, key, maintenance, now=now)))
     errors = []
     for label, url, parse in feeds:
         try:

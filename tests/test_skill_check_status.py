@@ -80,6 +80,27 @@ class Parsers(unittest.TestCase):
         items = cs.parse_aws(raw, "us-east-1", SINCE, NOW)
         self.assertEqual([i["state"] for i in items], ["open"])
 
+    def test_aws_partial_resolution_is_not_resolved(self):
+        for wording in ("The issue has been resolved for some customers but not all.",
+                        "The issue has been resolved, for some customers only."):
+            with self.subTest(wording=wording):
+                raw = rss(rss_item("Informational message: Elevated errors", wording,
+                                   date="Wed, 16 Dec 2026 09:00:00 +0000"))
+                items = cs.parse_aws(raw, "us-east-1", SINCE, NOW)
+                self.assertEqual([i["state"] for i in items], ["open"])
+
+    def test_aws_resolved_service_does_not_close_other_service(self):
+        raw = rss(  # newest first, one feed for the whole region
+            rss_item("[RESOLVED] S3 elevated errors",
+                     date="Wed, 16 Dec 2026 11:00:00 +0000"),
+            rss_item("Informational message: EC2 elevated errors",
+                     date="Wed, 16 Dec 2026 09:30:00 +0000"),
+            rss_item("Informational message: S3 elevated errors",
+                     date="Wed, 16 Dec 2026 09:00:00 +0000"))
+        items = cs.parse_aws(raw, "eu-west-2", SINCE, NOW)
+        self.assertEqual(sorted(i["state"] for i in items), ["open", "resolved"])
+        self.assertTrue(any("EC2" in i["title"] and i["state"] == "open" for i in items))
+
     def test_aws_open_events_ignore_the_window(self):
         raw = rss(rss_item("Informational message: Degraded", date="Mon, 14 Dec 2026 10:00:00 +0000"),
                   rss_item("Informational message: Ancient", date="Mon, 01 Dec 2026 10:00:00 +0000"))
@@ -152,6 +173,17 @@ class Parsers(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["link"], "https://stspg.io/x")
         self.assertTrue(items[0]["summary"].startswith("monitoring: A fix is in."))
+
+    def test_statuspage_past_scheduled_maintenance_is_not_upcoming(self):
+        raw = json.dumps({"scheduled_maintenances": [{
+            "id": "m", "name": "Planned network work LON1", "status": "scheduled",
+            "scheduled_for": "2026-12-16T11:00:00Z",
+            "components": [{"name": "LON1 Block Storage"}],
+            "updated_at": "2026-12-16T11:30:00Z"}]}).encode()
+        items = cs.parse_statuspage("DigitalOcean", "https://status.digitalocean.com",
+                                    raw, ["LON1"], "scheduled_maintenances", True,
+                                    now=NOW)
+        self.assertEqual([i["state"] for i in items], ["open"])
 
     def test_hetzner_xhtml_content(self):
         def entry(title, start, words):
@@ -261,6 +293,20 @@ class PartialReads(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("COULD NOT READ (maintenance: TimeoutError)", out)
         self.assertIn("[OPEN] LON1 network", out)
+
+    def test_past_due_maintenance_is_not_all_clear(self):
+        past = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def fetch(url):
+            if "maintenances" in url:
+                return json.dumps({"scheduled_maintenances": [{
+                    "id": "m", "name": "Planned network work LON1", "status": "scheduled",
+                    "scheduled_for": past,
+                    "components": [{"name": "LON1 Block Storage"}]}]}).encode()
+            return b'{"incidents": []}'
+        code, out = self.run_main(fetch, "--provider", "digitalocean", "--region", "LON1")
+        self.assertEqual(code, 1)
+        self.assertIn("MAINTENANCE OPEN", out)
 
     def test_named_provider_that_was_skipped_is_not_all_clear(self):
         def fetch(url):
