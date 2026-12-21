@@ -45,7 +45,7 @@ python3 scripts/check_status.py --json          # every provider, every region
 
 Exit codes: `0` nothing open, `1` something open (incident or maintenance in
 progress), `2` usage error, `3` nothing open but at least one feed couldn't be
-read.
+read, or a provider you named was skipped (AWS without a valid region code).
 
 ## Region names per provider
 
@@ -82,7 +82,10 @@ provider's latest words and a link to the status page:
 - `[... UPCOMING]`: planned, not started (only with `--upcoming`).
 - `COULD NOT READ (...), status unknown`: that provider's feed failed. **Never
   report this as "no incidents"**; say its status is unknown and give the
-  provider's status page.
+  provider's status page. When only some of its feeds failed, the line names
+  them and what the others reported follows.
+- `regions: not stated`: an open Google Cloud incident that names no location.
+  It shows whatever `--region` you gave; read its text to see if it applies.
 
 ## How to report back
 

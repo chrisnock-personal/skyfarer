@@ -11,7 +11,8 @@ for continuous watching with tickets and alerts, run Skyfarer
 
 Exit codes: 0 nothing open, 1 something open (incident or maintenance in
 progress), 2 usage error, 3 nothing open but at least one feed could not be
-read (so "nothing open" is not a clean bill of health).
+read, or a provider named with --provider was skipped (so "nothing open" is
+not a clean bill of health).
 """
 
 from __future__ import annotations
@@ -209,7 +210,10 @@ def parse_gcp(raw: bytes, regions: list[str], since: datetime) -> list[dict]:
         locations = sorted({(loc.get("id") or "") for key in (
             "currently_affected_locations", "previously_affected_locations")
             for loc in incident.get(key) or []} - {""})
-        if wanted:
+        if wanted and not locations and not end:
+            # Open, but the feed names no location: it may well be ours.
+            matched = ["not stated"]
+        elif wanted:
             matched = [loc for loc in locations if loc.lower() in wanted]
             if not matched:
                 continue
@@ -349,48 +353,66 @@ def parse_hetzner(raw: bytes, regions: list[str], upcoming: bool,
 
 # ─── Checking one provider ──────────────────────────────────────────────────
 
+def error_text(exc: Exception) -> str:
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"HTTP {exc.code}"
+    if isinstance(exc, OSError):  # URLError and TimeoutError included
+        return type(exc).__name__
+    return f"unreadable feed ({type(exc).__name__})"
+
+
 def check(provider: str, regions: list[str], since: datetime, now: datetime,
           upcoming: bool) -> dict:
     result = {"provider": NAMES[provider], "ok": True, "error": None,
               "note": None, "items": []}
-    try:
-        if provider == "aws":
-            aws_regions = [r.lower() for r in regions if AWS_REGION.match(r.lower())]
-            if regions and not aws_regions:
-                result["note"] = "skipped: no AWS region code given (e.g. eu-west-2)"
-                return result
-            if not aws_regions:
-                aws_regions = ["us-east-1"]
-                result["note"] = "only us-east-1 checked; pass --region for others"
-            for region in aws_regions:
-                result["items"] += parse_aws(fetch(AWS_FEED.format(region=region)),
-                                             region, since, now)
-        elif provider == "azure":
-            result["items"] = parse_azure(fetch(AZURE_FEED), regions)
-        elif provider == "gcp":
-            result["items"] = parse_gcp(fetch(GCP_FEED), regions, since)
-        elif provider == "ovh":
-            result["items"] = parse_ovh(fetch(OVH_FEED), regions, since, upcoming)
-        elif provider == "hetzner":
-            result["items"] = parse_hetzner(fetch(HETZNER_FEED), regions, upcoming, now)
+    # (label, url, parser) for each feed. They are read one by one, so a feed
+    # that fails does not hide what the others say.
+    feeds = []
+    if provider == "aws":
+        aws_regions = [r.lower() for r in regions if AWS_REGION.match(r.lower())]
+        if regions and not aws_regions:
+            result["note"] = "skipped: no AWS region code given (e.g. eu-west-2)"
+            return result
+        if not aws_regions:
+            aws_regions = ["us-east-1"]
+            result["note"] = "only us-east-1 checked; pass --region for others"
+        for region in aws_regions:
+            feeds.append((region, AWS_FEED.format(region=region),
+                          lambda raw, region=region: parse_aws(raw, region, since, now)))
+    elif provider == "azure":
+        feeds.append(("", AZURE_FEED, lambda raw: parse_azure(raw, regions)))
+    elif provider == "gcp":
+        feeds.append(("", GCP_FEED, lambda raw: parse_gcp(raw, regions, since)))
+    elif provider == "ovh":
+        feeds.append(("", OVH_FEED, lambda raw: parse_ovh(raw, regions, since, upcoming)))
+    elif provider == "hetzner":
+        feeds.append(("", HETZNER_FEED,
+                      lambda raw: parse_hetzner(raw, regions, upcoming, now)))
+    else:
+        name, base = STATUSPAGES[provider]
+        paths = [("incidents", "incidents/unresolved.json", "incidents", False),
+                 ("maintenance", "scheduled-maintenances/active.json",
+                  "scheduled_maintenances", True)]
+        if upcoming:
+            paths.append(("upcoming maintenance", "scheduled-maintenances/upcoming.json",
+                          "scheduled_maintenances", True))
+        for label, path, key, maintenance in paths:
+            feeds.append((label, f"{base}/api/v2/{path}",
+                          lambda raw, key=key, maintenance=maintenance: parse_statuspage(
+                              name, base, raw, regions, key, maintenance)))
+    errors = []
+    for label, url, parse in feeds:
+        try:
+            result["items"] += parse(fetch(url))
+        except Exception as exc:  # any failure is "unknown", never a crash or all clear
+            errors.append((label, error_text(exc)))
+    if errors:
+        reasons = {text for _, text in errors}
+        if len(errors) == len(feeds) and len(reasons) == 1:
+            error = reasons.pop()  # nothing could be read, all for one reason
         else:
-            name, base = STATUSPAGES[provider]
-            feeds = [("incidents/unresolved.json", "incidents", False),
-                     ("scheduled-maintenances/active.json", "scheduled_maintenances", True)]
-            if upcoming:
-                feeds.append(("scheduled-maintenances/upcoming.json",
-                              "scheduled_maintenances", True))
-            for path, key, maintenance in feeds:
-                result["items"] += parse_statuspage(
-                    name, base, fetch(f"{base}/api/v2/{path}"), regions, key, maintenance)
-    except urllib.error.HTTPError as exc:
-        result.update(ok=False, error=f"HTTP {exc.code}")
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        result.update(ok=False, error=type(exc).__name__)
-    except (ET.ParseError, ValueError, AttributeError, TypeError) as exc:
-        result.update(ok=False, error=f"unreadable feed ({type(exc).__name__})")
-    except Exception as exc:  # e.g. http.client.IncompleteRead: never crash the report
-        result.update(ok=False, error=f"unreadable feed ({type(exc).__name__})")
+            error = "; ".join(f"{label}: {text}" for label, text in errors)
+        result.update(ok=False, error=error)
     return result
 
 
@@ -406,7 +428,8 @@ def render(results: list[dict], regions: list[str], hours: int, now: datetime) -
         name = result["provider"]
         if not result["ok"]:
             lines.append(f"{name}: COULD NOT READ ({result['error']}), status unknown")
-            continue
+            if not result["items"]:
+                continue
         items = sorted(result["items"], key=lambda i: ORDER[i["state"]])
         note = f" ({result['note']})" if result["note"] else ""
         if not items and (result["note"] or "").startswith("skipped"):
@@ -415,7 +438,7 @@ def render(results: list[dict], regions: list[str], hours: int, now: datetime) -
         if not items:
             lines.append(f"{name}: nothing reported{note}")
             continue
-        lines.append(f"{name}:{note}")
+        lines.append(f"{name}:{note}" if result["ok"] else f"{name}, from what could be read:")
         for i in items:
             kind = "MAINTENANCE " if i["maintenance"] else ""
             start_word = "starts" if i["state"] == "upcoming" else "started"
@@ -471,7 +494,9 @@ def main(argv=None) -> int:
 
     if any(i["state"] == "open" for r in results for i in r["items"]):
         return 1
-    return 3 if any(not r["ok"] for r in results) else 0
+    # A provider asked for by name but skipped was not checked, so not a 0.
+    skipped = args.provider and any((r["note"] or "").startswith("skipped") for r in results)
+    return 3 if skipped or any(not r["ok"] for r in results) else 0
 
 
 if __name__ == "__main__":
