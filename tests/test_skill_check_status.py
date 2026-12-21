@@ -123,6 +123,41 @@ class Parsers(unittest.TestCase):
         items = cs.parse_aws(raw, "me-central-1", SINCE, NOW)
         self.assertEqual([i["state"] for i in items], ["resolved"])
 
+    def test_aws_unlisted_service_does_not_close_another_event(self):
+        for opening, closing, kept in (
+            ("EC2 Connectivity Issues", "[RESOLVED] Cognito Sign-in Errors", "EC2"),
+            ("EC2 Connectivity Issues", "[RESOLVED] Amazon MSK broker errors", "EC2"),
+            ("Cognito Sign-in Errors", "[RESOLVED] S3 Elevated Errors", "Cognito"),
+        ):
+            with self.subTest(opening=opening, closing=closing):
+                raw = rss(
+                    rss_item(closing, date="Wed, 16 Dec 2026 11:00:00 +0000"),
+                    rss_item(opening, date="Wed, 16 Dec 2026 09:00:00 +0000"))
+                items = cs.parse_aws(raw, "us-east-1", SINCE, NOW)
+                self.assertEqual([i["title"] for i in items if i["state"] == "open"],
+                                 [opening], items)
+
+    def test_aws_generic_reword_between_updates_keeps_one_event(self):
+        raw = rss(
+            rss_item("[RESOLVED] Increased API Error Rates",
+                     date="Wed, 16 Dec 2026 11:00:00 +0000"),
+            rss_item("Increased API Error Rates",
+                     date="Wed, 16 Dec 2026 10:00:00 +0000"),
+            rss_item("Increased Error Rates",
+                     date="Wed, 16 Dec 2026 09:00:00 +0000"))
+        items = cs.parse_aws(raw, "us-east-1", SINCE, NOW)
+        self.assertEqual([i["state"] for i in items], ["resolved"])
+
+    def test_aws_generic_closing_post_keeps_two_open_events(self):
+        raw = rss(
+            rss_item("Service is operating normally",
+                     date="Wed, 16 Dec 2026 11:00:00 +0000"),
+            rss_item("S3 Elevated Errors", date="Wed, 16 Dec 2026 09:30:00 +0000"),
+            rss_item("EC2 Connectivity Issues", date="Wed, 16 Dec 2026 09:00:00 +0000"))
+        items = cs.parse_aws(raw, "us-east-1", SINCE, NOW)
+        self.assertEqual({i["title"] for i in items if i["state"] == "open"},
+                         {"EC2 Connectivity Issues", "S3 Elevated Errors"}, items)
+
     def test_aws_open_events_ignore_the_window(self):
         raw = rss(rss_item("Informational message: Degraded", date="Mon, 14 Dec 2026 10:00:00 +0000"),
                   rss_item("Informational message: Ancient", date="Mon, 01 Dec 2026 10:00:00 +0000"))
