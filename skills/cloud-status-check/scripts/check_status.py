@@ -37,7 +37,14 @@ AWS_FEED = "https://status.aws.amazon.com/rss/multipleservices-{region}.rss"
 AZURE_FEED = "https://rssfeed.azure.status.microsoft/en-us/status/feed/"
 GCP_FEED = "https://status.cloud.google.com/incidents.json"
 GCP_PAGE = "https://status.cloud.google.com/"
-OVH_FEED = "https://public-cloud.status-ovhcloud.com/history.rss"
+# OVHcloud splits its status over these pages, one per product family.
+OVH_PAGES = {
+    "Public Cloud": "https://public-cloud.status-ovhcloud.com",
+    "Bare Metal": "https://bare-metal-servers.status-ovhcloud.com",
+    "Hosted Private Cloud": "https://hosted-private-cloud.status-ovhcloud.com",
+    "Network": "https://network.status-ovhcloud.com",
+    "Web Cloud": "https://web-cloud.status-ovhcloud.com",
+}
 HETZNER_FEED = "https://status.hetzner.com/en.atom"
 STATUSPAGES = {
     "digitalocean": ("DigitalOcean", "https://status.digitalocean.com"),
@@ -322,34 +329,33 @@ def parse_gcp(raw: bytes, regions: list[str], since: datetime) -> list[dict]:
     return out
 
 
-def parse_ovh(raw: bytes, regions: list[str], since: datetime,
-              upcoming: bool) -> list[dict]:
-    """A Statuspage history feed: the newest status label in each entry says
-    where it stands. Keeps unfinished entries and those finished recently."""
+def parse_ovh(raw: bytes, base: str, regions: list[str], upcoming: bool,
+              now: datetime) -> list[dict]:
+    """One OVH page's summary.json: every unresolved incident, and maintenance
+    in progress or planned. The history feed leaves out older open entries."""
+    out = parse_statuspage("OVH", base, raw, regions, "incidents", False, now=now)
+    out += parse_statuspage("OVH", base, raw, regions, "scheduled_maintenances", True, now=now)
+    return [i for i in out if upcoming or i["state"] != "upcoming"]
+
+
+def parse_ovh_history(raw: bytes, base: str, regions: list[str],
+                      since: datetime) -> list[dict]:
+    """One OVH page's history feed, for what finished recently. The newest
+    status label in each entry says where it stands; unfinished entries come
+    from summary.json."""
     out = []
     for entry in rss_items(raw):
         description = entry.get("description", "")
         title = entry.get("title", "")
         matched = match_regions(regions, f"{title} {clean(description)}")
-        if not matched:
-            continue
         label = STATUSPAGE_LATEST.search(description)
         status = label.group(1).strip().lower() if label else ""
         when = parse_time(entry.get("pubDate"))
+        if not matched or status not in DONE or not when or when < since:
+            continue
         maintenance = ("this is a scheduled event" in description.lower()
                        or "maintenance" in title.lower())
-        if status in DONE:
-            if not when or when < since:
-                continue
-            state = "resolved"
-        elif maintenance and status == "scheduled":
-            if not upcoming:
-                continue
-            state = "upcoming"
-        else:
-            state = "open"
-        out.append(item("OVH", title, state, matched,
-                        entry.get("link") or "https://public-cloud.status-ovhcloud.com",
+        out.append(item("OVH", title, "resolved", matched, entry.get("link") or base,
                         updated=when, summary=clean(description),
                         maintenance=maintenance))
     return out
@@ -464,7 +470,7 @@ def check(provider: str, regions: list[str], since: datetime, now: datetime,
           upcoming: bool) -> dict:
     result = {"provider": NAMES[provider], "ok": True, "error": None,
               "note": None, "items": []}
-    # (label, url, parser) for each feed. They are read one by one, so a feed
+    # (label, url, parser) for each feed. Each is read on its own, so a feed
     # that fails does not hide what the others say.
     feeds = []
     if provider == "aws":
@@ -483,7 +489,11 @@ def check(provider: str, regions: list[str], since: datetime, now: datetime,
     elif provider == "gcp":
         feeds.append(("", GCP_FEED, lambda raw: parse_gcp(raw, regions, since)))
     elif provider == "ovh":
-        feeds.append(("", OVH_FEED, lambda raw: parse_ovh(raw, regions, since, upcoming)))
+        for page, base in OVH_PAGES.items():
+            feeds.append((page, f"{base}/api/v2/summary.json",
+                          lambda raw, base=base: parse_ovh(raw, base, regions, upcoming, now)))
+            feeds.append((f"{page} history", f"{base}/history.rss",
+                          lambda raw, base=base: parse_ovh_history(raw, base, regions, since)))
     elif provider == "hetzner":
         feeds.append(("", HETZNER_FEED,
                       lambda raw: parse_hetzner(raw, regions, upcoming, now)))
@@ -499,12 +509,22 @@ def check(provider: str, regions: list[str], since: datetime, now: datetime,
             feeds.append((label, f"{base}/api/v2/{path}",
                           lambda raw, key=key, maintenance=maintenance: parse_statuspage(
                               name, base, raw, regions, key, maintenance, now=now)))
-    errors = []
-    for label, url, parse in feeds:
+    def read(feed):
+        label, url, parse = feed
         try:
-            result["items"] += parse(fetch(url))
+            return parse(fetch(url)), None
         except Exception as exc:  # any failure is "unknown", never a crash or all clear
-            errors.append((label, error_text(exc)))
+            text = error_text(exc)
+            if provider == "aws" and text == "HTTP 404":
+                text = f"HTTP 404, is {label} a real AWS region?"
+            return [], (label, text)
+
+    errors = []
+    with ThreadPoolExecutor(max_workers=len(feeds)) as pool:
+        for items, error in pool.map(read, feeds):
+            result["items"] += items
+            if error:
+                errors.append(error)
     if errors:
         reasons = {text for _, text in errors}
         if len(errors) == len(feeds) and len(reasons) == 1:
@@ -557,6 +577,10 @@ def render(results: list[dict], regions: list[str], hours: int, now: datetime) -
     if failed:
         summary += f"; could not read {', '.join(failed)}"
     lines.append(summary)
+    if regions and any(r["ok"] and not r["items"] and not (r["note"] or "").startswith("skipped")
+                       for r in results):
+        lines.append("Region names are matched as text, not checked: a mistyped or wrong "
+                     "name also shows \"nothing reported\".")
     return "\n".join(lines)
 
 
