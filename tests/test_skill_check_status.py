@@ -80,6 +80,127 @@ class Parsers(unittest.TestCase):
         items = cs.parse_aws(raw, "us-east-1", SINCE, NOW)
         self.assertEqual([i["state"] for i in items], ["open"])
 
+    def test_aws_partial_resolution_is_not_resolved(self):
+        for wording in ("The issue has been resolved for some customers but not all.",
+                        "The issue has been resolved, for some customers only."):
+            with self.subTest(wording=wording):
+                raw = rss(rss_item("Informational message: Elevated errors", wording,
+                                   date="Wed, 16 Dec 2026 09:00:00 +0000"))
+                items = cs.parse_aws(raw, "us-east-1", SINCE, NOW)
+                self.assertEqual([i["state"] for i in items], ["open"])
+
+    def test_aws_resolved_service_does_not_close_other_service(self):
+        raw = rss(  # newest first, one feed for the whole region
+            rss_item("[RESOLVED] S3 elevated errors",
+                     date="Wed, 16 Dec 2026 11:00:00 +0000"),
+            rss_item("Informational message: EC2 elevated errors",
+                     date="Wed, 16 Dec 2026 09:30:00 +0000"),
+            rss_item("Informational message: S3 elevated errors",
+                     date="Wed, 16 Dec 2026 09:00:00 +0000"))
+        items = cs.parse_aws(raw, "eu-west-2", SINCE, NOW)
+        self.assertEqual(sorted(i["state"] for i in items), ["open", "resolved"])
+        self.assertTrue(any("EC2" in i["title"] and i["state"] == "open" for i in items))
+
+    def test_aws_reworded_closing_post_closes_the_event(self):
+        for opening, closing in (
+            ("Informational message: Increased Error Rates",
+             "Service is operating normally: [RESOLVED] Increased API Error Rates and Latencies"),
+            ("Increased Error Rates", "Service is operating normally"),
+        ):
+            with self.subTest(opening=opening):
+                raw = rss(
+                    rss_item(closing, date="Wed, 16 Dec 2026 11:00:00 +0000"),
+                    rss_item(opening, date="Wed, 16 Dec 2026 09:00:00 +0000"))
+                items = cs.parse_aws(raw, "me-south-1", SINCE, NOW)
+                self.assertEqual([i["state"] for i in items], ["resolved"])
+
+    def test_aws_disruption_to_impact_prefix_closes_the_event(self):
+        raw = rss(
+            rss_item("Service impact: [RESOLVED] Elevated errors",
+                     date="Wed, 16 Dec 2026 11:00:00 +0000"),
+            rss_item("Service disruption: Elevated errors",
+                     date="Wed, 16 Dec 2026 09:00:00 +0000"))
+        items = cs.parse_aws(raw, "me-central-1", SINCE, NOW)
+        self.assertEqual([i["state"] for i in items], ["resolved"])
+
+    def test_aws_unlisted_service_does_not_close_another_event(self):
+        for opening, closing, kept in (
+            ("EC2 Connectivity Issues", "[RESOLVED] Cognito Sign-in Errors", "EC2"),
+            ("EC2 Connectivity Issues", "[RESOLVED] Amazon MSK broker errors", "EC2"),
+            ("Cognito Sign-in Errors", "[RESOLVED] S3 Elevated Errors", "Cognito"),
+        ):
+            with self.subTest(opening=opening, closing=closing):
+                raw = rss(
+                    rss_item(closing, date="Wed, 16 Dec 2026 11:00:00 +0000"),
+                    rss_item(opening, date="Wed, 16 Dec 2026 09:00:00 +0000"))
+                items = cs.parse_aws(raw, "us-east-1", SINCE, NOW)
+                self.assertEqual([i["title"] for i in items if i["state"] == "open"],
+                                 [opening], items)
+
+    def test_aws_one_shared_word_does_not_close_another_event(self):
+        for opening, closing in (
+            ("EC2 Connectivity Issues in us-east-1", "[RESOLVED] S3 Elevated Errors in us-east-1"),
+            ("EC2 Issues in a single Availability Zone",
+             "[RESOLVED] RDS Issues in a single Availability Zone"),
+            ("EC2 Issues (use1-az4)", "[RESOLVED] RDS Issues (use1-az4)"),
+            ("Operational issue - Amazon EC2 (N. Virginia)",
+             "[RESOLVED] Operational issue - AWS Lambda (N. Virginia)"),
+            ("Elastic Load Balancing Errors", "[RESOLVED] Elastic Container Service Errors"),
+            ("Simple Queue Service Errors", "[RESOLVED] Simple Storage Service Errors"),
+            ("Cognito Sign-in Errors", "[RESOLVED] Console Sign-in Errors"),
+            ("API Gateway Errors", "[RESOLVED] Storage Gateway Errors"),
+            ("Direct Connect Issues", "[RESOLVED] Amazon Connect Issues"),
+        ):
+            with self.subTest(opening=opening, closing=closing):
+                raw = rss(rss_item(closing, date="Wed, 16 Dec 2026 11:00:00 +0000"),
+                          rss_item(opening, date="Wed, 16 Dec 2026 09:00:00 +0000"))
+                items = cs.parse_aws(raw, "us-east-1", SINCE, NOW)
+                self.assertEqual([i["title"] for i in items if i["state"] == "open"],
+                                 [opening], items)
+
+    def test_aws_update_does_not_merge_two_services(self):
+        raw = rss(
+            rss_item("[RESOLVED] Elastic Container Service Errors",
+                     date="Wed, 16 Dec 2026 11:00:00 +0000"),
+            rss_item("Elastic Container Service Errors", date="Wed, 16 Dec 2026 10:00:00 +0000"),
+            rss_item("Elastic Load Balancing Errors", date="Wed, 16 Dec 2026 09:00:00 +0000"))
+        items = cs.parse_aws(raw, "us-east-1", SINCE, NOW)
+        self.assertEqual([i["title"] for i in items if i["state"] == "open"],
+                         ["Elastic Load Balancing Errors"], items)
+
+    def test_aws_same_name_with_more_or_fewer_words_closes_the_event(self):
+        for opening, closing in (
+            ("EC2 Connectivity Issues", "[RESOLVED] EC2 Connectivity Issues in us-east-1"),
+            ("EC2 Instance Launch Failures", "[RESOLVED] Increased EC2 Launch Errors"),
+            ("Lambda Invoke Errors", "Service is operating normally: [RESOLVED] Lambda Errors"),
+        ):
+            with self.subTest(opening=opening, closing=closing):
+                raw = rss(rss_item(closing, date="Wed, 16 Dec 2026 11:00:00 +0000"),
+                          rss_item(opening, date="Wed, 16 Dec 2026 09:00:00 +0000"))
+                items = cs.parse_aws(raw, "us-east-1", SINCE, NOW)
+                self.assertEqual([i["state"] for i in items], ["resolved"], items)
+
+    def test_aws_generic_reword_between_updates_keeps_one_event(self):
+        raw = rss(
+            rss_item("[RESOLVED] Increased API Error Rates",
+                     date="Wed, 16 Dec 2026 11:00:00 +0000"),
+            rss_item("Increased API Error Rates",
+                     date="Wed, 16 Dec 2026 10:00:00 +0000"),
+            rss_item("Increased Error Rates",
+                     date="Wed, 16 Dec 2026 09:00:00 +0000"))
+        items = cs.parse_aws(raw, "us-east-1", SINCE, NOW)
+        self.assertEqual([i["state"] for i in items], ["resolved"])
+
+    def test_aws_generic_closing_post_keeps_two_open_events(self):
+        raw = rss(
+            rss_item("Service is operating normally",
+                     date="Wed, 16 Dec 2026 11:00:00 +0000"),
+            rss_item("S3 Elevated Errors", date="Wed, 16 Dec 2026 09:30:00 +0000"),
+            rss_item("EC2 Connectivity Issues", date="Wed, 16 Dec 2026 09:00:00 +0000"))
+        items = cs.parse_aws(raw, "us-east-1", SINCE, NOW)
+        self.assertEqual({i["title"] for i in items if i["state"] == "open"},
+                         {"EC2 Connectivity Issues", "S3 Elevated Errors"}, items)
+
     def test_aws_open_events_ignore_the_window(self):
         raw = rss(rss_item("Informational message: Degraded", date="Mon, 14 Dec 2026 10:00:00 +0000"),
                   rss_item("Informational message: Ancient", date="Mon, 01 Dec 2026 10:00:00 +0000"))
@@ -152,6 +273,17 @@ class Parsers(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["link"], "https://stspg.io/x")
         self.assertTrue(items[0]["summary"].startswith("monitoring: A fix is in."))
+
+    def test_statuspage_past_scheduled_maintenance_is_not_upcoming(self):
+        raw = json.dumps({"scheduled_maintenances": [{
+            "id": "m", "name": "Planned network work LON1", "status": "scheduled",
+            "scheduled_for": "2026-12-16T11:00:00Z",
+            "components": [{"name": "LON1 Block Storage"}],
+            "updated_at": "2026-12-16T11:30:00Z"}]}).encode()
+        items = cs.parse_statuspage("DigitalOcean", "https://status.digitalocean.com",
+                                    raw, ["LON1"], "scheduled_maintenances", True,
+                                    now=NOW)
+        self.assertEqual([i["state"] for i in items], ["open"])
 
     def test_hetzner_xhtml_content(self):
         def entry(title, start, words):
@@ -261,6 +393,33 @@ class PartialReads(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("COULD NOT READ (maintenance: TimeoutError)", out)
         self.assertIn("[OPEN] LON1 network", out)
+
+    def test_reworded_aws_closing_post_is_not_an_open_incident(self):
+        def stamp(hours_ago):
+            return (datetime.now(timezone.utc) - timedelta(hours=hours_ago)).strftime(
+                "%a, %d %b %Y %H:%M:%S +0000")
+        raw = rss(
+            rss_item("Service is operating normally: [RESOLVED] Increased API Error Rates "
+                     "and Latencies", date=stamp(0.2)),
+            rss_item("Informational message: Increased Error Rates", date=stamp(2)))
+        code, out = self.run_main(lambda url: raw, "--provider", "aws", "--region", "me-south-1")
+        self.assertEqual(code, 0)
+        self.assertNotIn("[OPEN]", out)
+        self.assertIn("Summary: 0 incident(s) open", out)
+
+    def test_past_due_maintenance_is_not_all_clear(self):
+        past = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def fetch(url):
+            if "maintenances" in url:
+                return json.dumps({"scheduled_maintenances": [{
+                    "id": "m", "name": "Planned network work LON1", "status": "scheduled",
+                    "scheduled_for": past,
+                    "components": [{"name": "LON1 Block Storage"}]}]}).encode()
+            return b'{"incidents": []}'
+        code, out = self.run_main(fetch, "--provider", "digitalocean", "--region", "LON1")
+        self.assertEqual(code, 1)
+        self.assertIn("MAINTENANCE OPEN", out)
 
     def test_named_provider_that_was_skipped_is_not_all_clear(self):
         def fetch(url):

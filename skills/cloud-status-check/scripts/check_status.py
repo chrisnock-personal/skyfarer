@@ -52,7 +52,50 @@ NAMES = {"aws": "AWS", "azure": "Azure", "gcp": "GCP", "ovh": "OVH",
 
 AWS_REGION = re.compile(r"^[a-z]{2}(?:-gov|-iso[a-z]*)?-[a-z]+-\d+$")
 AWS_RESOLVED = ("[resolved]", "service is operating normally")
-AWS_RESOLVED_PHRASES = (re.compile(r"(?<!once )(?<!when )(?<!until )(?<!after )the issue has been resolved"),)
+AWS_RESOLVED_PHRASES = (re.compile(
+    r"(?<!once )(?<!when )(?<!until )(?<!after )the issue has been resolved"
+    r"(?!\s*,?\s*(?:for\s+(?:some|a\s+subset|certain|several|many|most)\b"
+    r"|in\s+(?:some|certain)\b"
+    r"|(?:but|however|although|though|while|except|partially|only)\b))"),)
+AWS_TITLE_PREFIX = re.compile(
+    r"^\s*(?:informational message|service is operating normally|update"
+    r"|service\s+(?:disruption|impact|degrad(?:ation|ed)|interrupt(?:ion|ed)"
+    r"|impairment|issue|event|alert|problem|outage|notice|restor(?:ed|ation)"
+    r"|normal))\s*:\s*",
+    re.IGNORECASE)
+AWS_STATUS_TAG = re.compile(r"\[[^\]]+\]", re.IGNORECASE)
+# Status wording changes; the words that name what is affected are more
+# stable. AWS keeps adding services, so this is a stop list, not a service
+# list: anything left over is treated as distinctive, even if we've not seen
+# it before.
+AWS_GENERIC_WORDS = frozenset("""
+    a access amazon an and api are as at aws be been by connectivity customer
+    customers did do does again is degradation degraded delay delays
+    disruption elevated error
+    errors event events experiencing failure failures for from has have high
+    impact incident incidents increased increase increasing
+    informational intermittent issue issues it its latency latencies
+    maintenance message monitoring normal normally notice of on once operating
+    operational or our outage outages partial partially performance problem problems rate
+    rates resolution resolved restored service services slow some status the
+    their this timeouts to unavailable update updates users was were will with
+""".split())
+# Where an event is does not say what it is: two services in one region share
+# all of these words.
+AWS_PLACE_WORDS = frozenset("""
+    in region regions availability zone zones az azs single multiple global
+    us eu ap sa ca me af il mx cn gov east west north south central northeast
+    southeast northwest southwest n virginia ohio california oregon canada
+    calgary mexico sao paulo ireland london paris frankfurt stockholm milan
+    spain zurich tel aviv israel bahrain uae cape town africa europe asia
+    pacific middle mumbai hyderabad singapore sydney melbourne jakarta
+    malaysia thailand taipei hong kong tokyo osaka seoul
+""".split())
+AWS_ZONE_ID = re.compile(r"\b[a-z]{3,4}\d-az\d+\b", re.IGNORECASE)
+# Names that a dropped or shared word would make look like another service
+# ("api" is generic; Amazon Connect is not Direct Connect).
+AWS_JOINED_NAMES = ((re.compile(r"\bapi\s+gateway\b", re.IGNORECASE), "apigateway"),
+                    (re.compile(r"\bdirect\s+connect\b", re.IGNORECASE), "directconnect"))
 AWS_STALE = timedelta(days=7)
 AZURE_RESOLVED = re.compile(r"^\s*(mitigated|resolved)\b", re.IGNORECASE)
 STATUSPAGE_LATEST = re.compile(
@@ -150,22 +193,71 @@ def aws_resolves(entry: dict) -> bool:
             or any(p.search(text) for p in AWS_RESOLVED_PHRASES))
 
 
+def aws_event_words(title: str) -> set[str]:
+    """The distinctive words of a title: status wording, prefixes and places
+    removed.
+    The generic words barely change; AWS's services do, so anything left is
+    meaningful even if we have not seen that service before."""
+    text = AWS_TITLE_PREFIX.sub("", clean(title))
+    text = AWS_ZONE_ID.sub("", AWS_STATUS_TAG.sub("", text))
+    for pattern, joined in AWS_JOINED_NAMES:
+        text = pattern.sub(joined, text)
+    return {word for word in re.findall(r"[a-z0-9]+", text.lower())
+            if word not in AWS_GENERIC_WORDS and word not in AWS_PLACE_WORDS
+            and not word.isdigit()}
+
+
+def aws_same_event(words: set[str], group_words: set[str], *, resolving: bool,
+                   open_count: int) -> bool:
+    """Whether an update belongs to an open event. Both named: only if one
+    name contains the other, since services share single words (Elastic Load
+    Balancing, Elastic Container Service). Neither named: the same event. Only one named: a plain
+    closing post may end it only when it is the sole open event. Otherwise
+    stay open, because a stale OPEN is cheaper than a wrong all clear."""
+    if words and group_words:
+        return words <= group_words or group_words <= words
+    if not words and not group_words:
+        return True
+    return bool(resolving and not words and open_count == 1)
+
+
 def parse_aws(raw: bytes, region: str, since: datetime, now: datetime) -> list[dict]:
     """One RSS feed per region, a new entry for every update. Updates are
-    grouped oldest first into events, each closed by its resolving entry, so
-    an early "investigating" post does not stay open once the event is over.
-    Open events are always shown (unless untouched for AWS_STALE); resolved
-    ones only when they ended inside the window."""
+    grouped oldest first into events by their distinctive words, so a title
+    reworded with generic status words still belongs to the same event; a
+    closing post never ends another service's event. Open events are always
+    shown (unless untouched for AWS_STALE); resolved ones only when they
+    ended inside the window."""
     entries = sorted(((parse_time(e.get("pubDate")) or now, e) for e in rss_items(raw)),
                      key=lambda pair: pair[0])
-    events, current = [], []
+    events, open_groups = [], []
     for when, entry in entries:
-        current.append((when, entry))
-        if aws_resolves(entry):
-            events.append((current, "resolved"))
-            current = []
-    if current:
-        events.append((current, "open"))
+        words = aws_event_words(entry.get("title", ""))
+        resolving = aws_resolves(entry)
+        matched = []
+        for group in open_groups:
+            group_words = set()
+            for _, earlier in group:
+                group_words |= aws_event_words(earlier.get("title", ""))
+            if aws_same_event(words, group_words, resolving=resolving,
+                              open_count=len(open_groups)):
+                matched.append(group)
+        if matched:
+            for group in matched:
+                group.append((when, entry))
+                if resolving:
+                    events.append((group, "resolved"))
+            if resolving:
+                open_groups[:] = [group for group in open_groups
+                                  if not any(group is m for m in matched)]
+            continue
+        group = [(when, entry)]
+        if resolving:
+            events.append((group, "resolved"))
+        else:
+            open_groups.append(group)
+    events += [(group, "open") for group in open_groups]
+    events.sort(key=lambda pair: pair[0][0][0])
     out = []
     for updates, state in events:
         first, (last_when, last) = updates[0][0], updates[-1]
@@ -264,9 +356,12 @@ def parse_ovh(raw: bytes, regions: list[str], since: datetime,
 
 
 def parse_statuspage(name: str, base: str, raw: bytes, regions: list[str],
-                     key: str, maintenance: bool) -> list[dict]:
+                     key: str, maintenance: bool,
+                     now: datetime | None = None) -> list[dict]:
     """Statuspage JSON (incidents/unresolved, scheduled-maintenances/active or
-    upcoming). Regions are matched on component names and the title."""
+    upcoming). Regions are matched on component names and the title. A
+    maintenance still labelled "scheduled" after its start time has passed is
+    treated as in progress, not as future work."""
     data = json.loads(raw)
     if not isinstance(data, dict) or not isinstance(data.get(key), list):
         raise ValueError(f"Statuspage response has no {key} list")
@@ -281,8 +376,12 @@ def parse_statuspage(name: str, base: str, raw: bytes, regions: list[str],
         updates = entry.get("incident_updates") or []
         latest = clean(updates[0].get("body", "")) if updates else ""
         if maintenance:
-            state = "upcoming" if status == "scheduled" else "open"
             started = parse_time(entry.get("scheduled_for"))
+            # Statuspage can leave a maintenance labelled "scheduled" after
+            # its start time has passed. It is being carried out now, so it
+            # must not read as future work (or as an all clear).
+            begun = started is not None and started <= (now or datetime.now(timezone.utc))
+            state = "open" if begun or status != "scheduled" else "upcoming"
         else:
             state = "resolved" if status in DONE else "open"
             started = parse_time(entry.get("started_at") or entry.get("created_at"))
@@ -399,7 +498,7 @@ def check(provider: str, regions: list[str], since: datetime, now: datetime,
         for label, path, key, maintenance in paths:
             feeds.append((label, f"{base}/api/v2/{path}",
                           lambda raw, key=key, maintenance=maintenance: parse_statuspage(
-                              name, base, raw, regions, key, maintenance)))
+                              name, base, raw, regions, key, maintenance, now=now)))
     errors = []
     for label, url, parse in feeds:
         try:
