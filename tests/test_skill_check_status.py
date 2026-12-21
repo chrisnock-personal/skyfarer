@@ -229,5 +229,52 @@ class ExitCodes(unittest.TestCase):
         self.assertIn("Azure: COULD NOT READ (HTTP 503), status unknown", out)
 
 
+class PartialReads(unittest.TestCase):
+    """One failed feed must not hide what the provider's other feeds say."""
+
+    def run_main(self, fetch, *argv):
+        with mock.patch.object(cs, "fetch", side_effect=fetch), \
+                redirect_stdout(io.StringIO()) as out:
+            code = cs.main(list(argv))
+        return code, out.getvalue()
+
+    def test_open_aws_event_shows_when_another_region_fails(self):
+        date = datetime.now(timezone.utc).strftime("%a, %d %b %Y %H:%M:%S +0000")
+
+        def fetch(url):
+            if "eu-west-2" in url:
+                raise cs.urllib.error.URLError("down")
+            return rss(rss_item("Elevated errors", date=date))
+        for regions in (("us-east-1", "eu-west-2"), ("eu-west-2", "us-east-1")):
+            code, out = self.run_main(fetch, "--provider", "aws", "--region", *regions)
+            self.assertEqual(code, 1)
+            self.assertIn("COULD NOT READ (eu-west-2: URLError), status unknown", out)
+            self.assertIn("[OPEN] Elevated errors", out)
+
+    def test_open_incident_shows_when_maintenance_feed_fails(self):
+        def fetch(url):
+            if "maintenances" in url:
+                raise TimeoutError
+            return json.dumps({"incidents": [
+                {"id": "1", "name": "LON1 network", "status": "investigating"}]}).encode()
+        code, out = self.run_main(fetch, "--provider", "digitalocean", "--region", "LON1")
+        self.assertEqual(code, 1)
+        self.assertIn("COULD NOT READ (maintenance: TimeoutError)", out)
+        self.assertIn("[OPEN] LON1 network", out)
+
+    def test_named_provider_that_was_skipped_is_not_all_clear(self):
+        def fetch(url):
+            return rss() if "azure" in url else b"[]"
+        self.assertEqual(self.run_main(fetch, "--provider", "aws", "--region", "eu-west2")[0], 3)
+        with mock.patch.object(cs, "PROVIDERS", ("aws", "azure", "gcp")):
+            self.assertEqual(self.run_main(fetch, "--region", "UK South")[0], 0)
+
+    def test_open_gcp_incident_without_locations_is_kept(self):
+        raw = json.dumps([{"external_desc": "Open", "uri": "a"},
+                          {"external_desc": "Over", "uri": "b", "end": NOW.isoformat()}]).encode()
+        items = cs.parse_gcp(raw, ["europe-west2"], SINCE)
+        self.assertEqual([(i["title"], i["regions"]) for i in items], [("Open", ["not stated"])])
+
+
 if __name__ == "__main__":
     unittest.main()
