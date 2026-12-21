@@ -70,9 +70,10 @@ Regions are matched as whole words, so a code ending in a digit is exact
 checked; a code that belongs to another provider simply doesn't match, so
 pair `--provider` with `--region` when you can.
 
-The script doesn't know which regions exist. A mistyped name (`UK Suoth`)
-gives "nothing reported" and exit code `0`, so check the spelling before you
-report an all clear. AWS is the exception: it has one feed per region, so a
+The script doesn't know which regions exist, by design: providers add and
+rename them. A mistyped name (`UK Suoth`) gives "nothing reported", the line
+"Region names are matched as text, not checked" and exit code `0`. When you see
+that line, check the spelling before you report an all clear. AWS is the exception: it has one feed per region, so a
 region that doesn't exist reads as `COULD NOT READ (HTTP 404, ...)`.
 
 ## Reading the result
