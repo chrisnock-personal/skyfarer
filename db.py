@@ -73,6 +73,8 @@ ALTER TABLE incidents ADD COLUMN IF NOT EXISTS is_maintenance BOOLEAN NOT NULL D
 -- provider, while an empty object means the key was read and found none there.
 ALTER TABLE incidents ADD COLUMN IF NOT EXISTS resource_counts JSONB;
 ALTER TABLE incidents ADD COLUMN IF NOT EXISTS resources_affected INTEGER;
+-- The words that name an AWS event, gathered from all its titles.
+ALTER TABLE incidents ADD COLUMN IF NOT EXISTS event_words TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_incidents_state ON incidents (state);
 CREATE INDEX IF NOT EXISTS idx_incidents_provider ON incidents (provider);
@@ -292,7 +294,8 @@ def get_open_guids(conn) -> dict[str, dict]:
     title, summary}}."""
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute(
-            "SELECT id, guid, ticket_id, provider, region, title, summary "
+            "SELECT id, guid, ticket_id, provider, region, title, summary, "
+            "event_words, COALESCE(updated_at, ingested_at) AS last_seen "
             "FROM incidents WHERE state = 'open'"
         )
         return {row["guid"]: dict(row) for row in cur.fetchall()}
@@ -302,7 +305,8 @@ def get_incident(conn, guid: str) -> dict:
     """Return one incident's {id, guid, ticket_id, provider, region, title}."""
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute(
-            "SELECT id, guid, ticket_id, provider, region, title "
+            "SELECT id, guid, ticket_id, provider, region, title, event_words, "
+            "COALESCE(updated_at, ingested_at) AS last_seen "
             "FROM incidents WHERE guid = %s", (guid,)
         )
         return dict(cur.fetchone())
@@ -316,7 +320,8 @@ def insert_incident(conn, *, guid: str, provider: str, region: str,
                     resolved_at: datetime | None = None,
                     is_maintenance: bool = False,
                     resource_counts: dict | None = None,
-                    resources_affected: int | None = None) -> int | None:
+                    resources_affected: int | None = None,
+                    event_words: str | None = None) -> int | None:
     """Insert a new incident row and return its ID (None if it already exists).
 
     detected_at / resolved_at reflect the real incident timeline (the feed's
@@ -334,15 +339,15 @@ def insert_incident(conn, *, guid: str, provider: str, region: str,
                 (guid, provider, region, title, summary, link,
                  feed_published, feed_updated, state, ticket_id,
                  detected_at, resolved_at, ingested_at, is_maintenance,
-                 resource_counts, resources_affected)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                 resource_counts, resources_affected, event_words)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (guid) DO NOTHING
             RETURNING id
         """, (guid, provider, region, title, summary, link,
               feed_published, feed_updated, state, ticket_id,
               detected_at, resolved_at, now, is_maintenance,
               Json(resource_counts) if resource_counts is not None else None,
-              resources_affected))
+              resources_affected, event_words))
         row = cur.fetchone()
         return row[0] if row else None
 
@@ -414,16 +419,18 @@ def add_update(conn, *, incident_id: int, guid: str, title: str, summary: str,
 
 
 def refresh_incident(conn, incident_id: int, *, title: str, summary: str,
-                     link: str, feed_updated: str, added_updates: int) -> None:
+                     link: str, feed_updated: str, added_updates: int,
+                     event_words: str | None = None) -> None:
     """Show an incident's newest update on its row."""
     with conn.cursor() as cur:
         cur.execute("""
             UPDATE incidents
                SET title = %s, summary = %s, link = %s, feed_updated = %s,
-                   update_count = update_count + %s, updated_at = %s
+                   update_count = update_count + %s, updated_at = %s,
+                   event_words = COALESCE(%s, event_words)
              WHERE id = %s
         """, (title, summary, link, feed_updated, added_updates,
-              datetime.now(timezone.utc), incident_id))
+              datetime.now(timezone.utc), event_words, incident_id))
 
 
 def add_notification(conn, *, incident_id: int, channel: str, event: str,

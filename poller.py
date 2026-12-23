@@ -144,6 +144,8 @@ def _record_new(conn, entry: FeedEntry, dry_run: bool) -> None:
         is_maintenance=entry.is_maintenance,
         resource_counts=impact["regions"] if impact is not None else None,
         resources_affected=impact["total"] if impact is not None else None,
+        event_words=(_join(feeds.aws_event_words(entry.title))
+                     if entry.provider == "AWS" else None),
     )
     if entry.is_resolved:
         log.info("Skipping already-resolved: %s – %s", entry.provider, entry.title)
@@ -176,7 +178,10 @@ def _apply_updates(conn, rec: dict, updates: list[FeedEntry], dry_run: bool) -> 
     db.refresh_incident(conn, rec["id"], title=latest.title,
                         summary=latest.summary, link=latest.link,
                         feed_updated=latest.updated,
-                        added_updates=len(updates))
+                        added_updates=len(updates),
+                        event_words=(_join(_words(rec).union(
+                            *(feeds.aws_event_words(u.title) for u in updates)))
+                            if rec["provider"] == "AWS" else None))
     if latest.is_resolved:
         _resolve_incident(conn, rec, latest, dry_run)
     else:
@@ -209,6 +214,37 @@ def _regions(region: str) -> set[str]:
     return set(region.split(", "))
 
 
+def _join(words: set[str]) -> str:
+    return " ".join(sorted(words))
+
+
+def _words(rec: dict) -> set[str]:
+    """An open AWS incident's words. Rows from before they were stored only
+    have their title."""
+    if rec.get("event_words") is not None:
+        return set(rec["event_words"].split())
+    return feeds.aws_event_words(rec.get("title") or "")
+
+
+def _matching(provider: str, entry: FeedEntry, live: list[dict]) -> list[dict]:
+    """The open incidents an entry belongs to: those sharing a region, and for
+    AWS, whose shared feed mixes services, naming the same thing."""
+    regions = _regions(entry.region)
+    near = [r for r in live if regions & _regions(r["region"])]
+    if provider != "AWS":
+        return near[:1]
+    words = feeds.aws_event_words(entry.title)
+    matched = [r for r in near if feeds.aws_same_event(
+        words, _words(r), resolving=entry.is_resolved, open_count=len(near))]
+    if entry.is_resolved:
+        return matched
+    # An update naming nothing can't end anything, so with one event open it
+    # goes there instead of opening a second ticket.
+    if not matched and not words and len(near) == 1:
+        return near
+    return matched[:1]
+
+
 def _process_grouped(conn, provider: str, entries: list[FeedEntry],
                      known_guids: set[str], open_incidents: dict[str, dict],
                      dry_run: bool) -> tuple[int, int]:
@@ -225,21 +261,23 @@ def _process_grouped(conn, provider: str, entries: list[FeedEntry],
     far_future = datetime.max.replace(tzinfo=timezone.utc)
     new_entries = [e for e in entries if e.guid not in known_guids]
     for entry in sorted(new_entries, key=lambda e: e.published_dt or far_future):
-        regions = _regions(entry.region)
-        rec = next((r for r in live if regions & _regions(r["region"])), None)
-        if rec is None:
+        matched = _matching(provider, entry, live)
+        if not matched:
             _record_new(conn, entry, dry_run)
             if not entry.is_resolved:
                 created += 1
                 live.append(db.get_incident(conn, entry.guid))
             continue
-        pending.setdefault(rec["id"], (rec, []))[1].append(entry)
-        if entry.is_resolved:
-            _, updates = pending.pop(rec["id"])
-            _apply_updates(conn, rec, updates, dry_run)
-            resolved += 1
-            live.remove(rec)
-
+        # One closing post can end several entries of the same event.
+        for rec in matched:
+            pending.setdefault(rec["id"], (rec, []))[1].append(entry)
+            if entry.is_resolved:
+                _, updates = pending.pop(rec["id"])
+                _apply_updates(conn, rec, updates, dry_run)
+                resolved += 1
+                live.remove(rec)
+            elif provider == "AWS":
+                rec["event_words"] = _join(_words(rec) | feeds.aws_event_words(entry.title))
     for rec, updates in pending.values():
         _apply_updates(conn, rec, updates, dry_run)
 
@@ -293,6 +331,24 @@ def _resolve_unlisted_hetzner(conn, listed: set[str], dry_run: bool) -> int:
             continue
         _resolve_incident(conn, rec, _ended_entry(rec, feeds.HETZNER_STATUS_PAGE, "Hetzner"),
                           dry_run)
+        resolved += 1
+    return resolved
+
+
+def _resolve_stale_aws(conn, dry_run: bool) -> int:
+    """With events kept apart, a closing post worded unlike the rest can miss
+    its incident. One with no update for feeds.AWS_STALE is closed, as the
+    cloud-status-check skill does."""
+    cutoff = datetime.now(timezone.utc) - feeds.AWS_STALE
+    resolved = 0
+    for rec in db.get_open_guids(conn).values():
+        if rec["provider"] != "AWS" or not rec.get("last_seen") or rec["last_seen"] > cutoff:
+            continue
+        entry = _ended_entry(rec, rec["region"], "AWS")
+        entry = dataclasses.replace(
+            entry, link=feeds.AWS_STATUS_PAGE,
+            summary="No update on the AWS status feed for 7 days.")
+        _resolve_incident(conn, rec, entry, dry_run)
         resolved += 1
     return resolved
 
@@ -372,6 +428,7 @@ def poll_once(dry_run: bool = False) -> tuple[int, int]:
                 created += new
                 resolved += done
 
+            resolved += _resolve_stale_aws(conn, dry_run)
             if azure_listed is not None:
                 resolved += _resolve_unlisted_azure(conn, azure_listed, dry_run,
                                                    feeds.AZURE_REGIONS)

@@ -451,7 +451,8 @@ update such as "power has not yet been restored" leaves the incident open.
   `Resolved`, `Completed` and `Postmortem` end an incident; `Investigating`,
   `Identified`, `Monitoring`, `Scheduled` and the like don't.
 - **AWS**: `[RESOLVED]` or `Service is operating normally` in the title, or
-  "the issue has been resolved" in the text.
+  "the issue has been resolved" in the text (not "once the issue ..." or
+  "... for some customers").
 - **Azure**: a title starting `Mitigated` or `Resolved`, or the event leaving
   the feed. The feed only lists events in progress, so an open incident ends
   when nothing is listed for its regions any more. That check needs a good
@@ -482,12 +483,13 @@ newest text.
 ### Providers without a stable event ID
 
 AWS publishes each update as a separate entry with its own GUID, no event ID,
-and a title that changes as the event progresses. Within a region, everything
-from the first unresolved entry to the entry that resolves it is one incident
-with one ticket. New updates go on the ticket as a single internal note per
+and a title that changes as the event progresses. Updates are matched by region
+and by the words in the title that name what is affected, so one service's
+closing post doesn't end another's event. Everything from the first unresolved
+entry to the entry that resolves it is one incident with one ticket. New updates go on the ticket as a single internal note per
 poll cycle, and on the dashboard the row shows the newest update and how many
-there have been. Two separate AWS events open in one region at the same time
-share one incident.
+there have been. A closing post worded unlike the rest can miss its incident,
+so an AWS incident with no update for 7 days is closed.
 
 Azure is handled the same way, because one event's title gets reworded several
 times. Any change to an entry's title or text counts as an update, and entries
