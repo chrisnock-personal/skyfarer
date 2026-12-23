@@ -27,7 +27,7 @@ import os
 import re
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from urllib.parse import urlsplit
 
@@ -43,12 +43,24 @@ def _env_list(name: str) -> list[str]:
 
 # ─── Configuration ──────────────────────────────────────────────────────────
 
+AWS_STALE_DAYS_DEFAULT = 7
+AWS_STALE_DAYS_MAX = 3650
+
+
+def parse_days(value: str) -> Optional[int]:
+    """A positive whole number of days, or None."""
+    text = str(value).strip()
+    if not (text.isascii() and text.isdigit()) or not 1 <= int(text) <= AWS_STALE_DAYS_MAX:
+        return None
+    return int(text)
+
+
 def configure() -> None:
     """Read the settings from the environment. settings.apply() puts the
     database's values there and calls this before every poll, so a change made
     in the dashboard applies from the next one. Regions discovered from an
     account API are added again by the poller after this runs."""
-    global AWS_REGIONS, OVH_REGIONS, AZURE_REGIONS, GCP_REGIONS, HETZNER_REGIONS
+    global AWS_STALE, AWS_REGIONS, OVH_REGIONS, AZURE_REGIONS, GCP_REGIONS, HETZNER_REGIONS
     global FILTER_KEYWORDS, OVH_FEED_URL, AZURE_FEED_URL, GCP_INCIDENTS_URL, HETZNER_FEED_URL
     global DISCOVERED_REGIONS
     DISCOVERED_REGIONS = {}
@@ -58,6 +70,7 @@ def configure() -> None:
     GCP_REGIONS = _env_list("GCP_REGIONS")
     HETZNER_REGIONS = _env_list("HETZNER_REGIONS")
     FILTER_KEYWORDS = _env_list("FILTER_KEYWORDS")
+    AWS_STALE = timedelta(days=parse_days(os.getenv("AWS_STALE_DAYS", "")) or AWS_STALE_DAYS_DEFAULT)
 
     # Feed addresses stay in .env: they only change for testing.
     OVH_FEED_URL = os.getenv("OVH_FEED_URL", "https://public-cloud.status-ovhcloud.com/history.rss")
@@ -99,6 +112,7 @@ def apply_discovered(discovered: dict[str, dict]) -> None:
 
 configure()
 
+AWS_STATUS_PAGE = "https://health.aws.amazon.com/health/status"
 AWS_FEED_TEMPLATE = "https://status.aws.amazon.com/rss/multipleservices-{region}.rss"
 AZURE_STATUS_PAGE = "https://azure.status.microsoft/en-us/status/"
 GCP_STATUS_PAGE = "https://status.cloud.google.com/"
@@ -166,7 +180,80 @@ STATUSPAGE_DONE = {"resolved", "completed", "postmortem"}
 # AWS marks the end of an event in the title ("Informational message:
 # [RESOLVED] ...", "Service is operating normally: [RESOLVED] ...").
 RESOLVED_TITLE_MARKERS = ("[resolved]", "service is operating normally")
-RESOLVED_PHRASES = (re.compile(r"(?<!once )(?<!when )(?<!until )(?<!after )the issue has been resolved"),)
+RESOLVED_PHRASES = (re.compile(
+    r"(?<!once )(?<!when )(?<!until )(?<!after )the issue has been resolved"
+    r"(?!\s*,?\s*(?:for\s+(?:some|a\s+subset|certain|several|many|most)\b"
+    r"|in\s+(?:some|certain)\b"
+    r"|(?:but|however|although|though|while|except|partially|only)\b))"),)
+
+# AWS gives no event ID, so updates are told apart by the words in their titles.
+# The same rules as skills/cloud-status-check (a test keeps the two alike).
+AWS_TITLE_PREFIX = re.compile(
+    r"^\s*(?:informational message|service is operating normally|update"
+    r"|service\s+(?:disruption|impact|degrad(?:ation|ed)|interrupt(?:ion|ed)"
+    r"|impairment|issue|event|alert|problem|outage|notice|restor(?:ed|ation)"
+    r"|normal))\s*:\s*",
+    re.IGNORECASE)
+AWS_STATUS_TAG = re.compile(r"\[[^\]]+\]", re.IGNORECASE)
+# Status wording changes; the words that name what is affected are more
+# stable. AWS keeps adding services, so this is a stop list, not a service
+# list: anything left over is treated as distinctive, even if we've not seen
+# it before.
+AWS_GENERIC_WORDS = frozenset("""
+    a access amazon an and api are as at aws be been by connectivity customer
+    customers did do does again is degradation degraded delay delays
+    disruption elevated error
+    errors event events experiencing failure failures for from has have high
+    impact incident incidents increased increase increasing
+    informational intermittent issue issues it its latency latencies
+    maintenance message monitoring normal normally notice of on once operating
+    operational or our outage outages partial partially performance problem problems rate
+    rates resolution resolved restored service services slow some status the
+    their this timeouts to unavailable update updates users was were will with
+""".split())
+# Where an event is does not say what it is: two services in one region share
+# all of these words.
+AWS_PLACE_WORDS = frozenset("""
+    in region regions availability zone zones az azs single multiple global
+    us eu ap sa ca me af il mx cn gov east west north south central northeast
+    southeast northwest southwest n virginia ohio california oregon canada
+    calgary mexico sao paulo ireland london paris frankfurt stockholm milan
+    spain zurich tel aviv israel bahrain uae cape town africa europe asia
+    pacific middle mumbai hyderabad singapore sydney melbourne jakarta
+    malaysia thailand taipei hong kong tokyo osaka seoul
+""".split())
+AWS_ZONE_ID = re.compile(r"\b[a-z]{3,4}\d-az\d+\b", re.IGNORECASE)
+# Names that a dropped or shared word would make look like another service
+# ("api" is generic; Amazon Connect is not Direct Connect).
+AWS_JOINED_NAMES = ((re.compile(r"\bapi\s+gateway\b", re.IGNORECASE), "apigateway"),
+                    (re.compile(r"\bdirect\s+connect\b", re.IGNORECASE), "directconnect"))
+def aws_event_words(title: str) -> set[str]:
+    """The distinctive words of a title: status wording, prefixes and places
+    removed.
+    The generic words barely change; AWS's services do, so anything left is
+    meaningful even if we have not seen that service before."""
+    text = AWS_TITLE_PREFIX.sub("", _clean(title))
+    text = AWS_ZONE_ID.sub("", AWS_STATUS_TAG.sub("", text))
+    for pattern, joined in AWS_JOINED_NAMES:
+        text = pattern.sub(joined, text)
+    return {word for word in re.findall(r"[a-z0-9]+", text.lower())
+            if word not in AWS_GENERIC_WORDS and word not in AWS_PLACE_WORDS
+            and not word.isdigit()}
+
+
+def aws_same_event(words: set[str], group_words: set[str], *, resolving: bool,
+                   open_count: int) -> bool:
+    """Whether an update belongs to an open event. Both named: only if one
+    name contains the other, since services share single words (Elastic Load
+    Balancing, Elastic Container Service). Neither named: the same event. Only one named: a plain
+    closing post may end it only when it is the sole open event. Otherwise
+    stay open, because a stale OPEN is cheaper than a wrong all clear."""
+    if words and group_words:
+        return words <= group_words or group_words <= words
+    if not words and not group_words:
+        return True
+    return bool(resolving and not words and open_count == 1)
+
 
 # Azure's end state is a title prefix ("Mitigated - ..."). The feed only lists
 # events in progress, so an entry can also just disappear when one ends.
