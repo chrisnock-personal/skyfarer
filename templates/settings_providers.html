@@ -91,6 +91,11 @@
           </select>
         </div>
       </div>
+      <div class="field" style="margin-top: 12px">
+        <label for="aws-stale">Close a quiet AWS incident after (days)</label>
+        <input class="input" type="number" id="aws-stale" name="AWS_STALE_DAYS" value="{{ stale_days }}" min="1" max="{{ stale_max }}" step="1" style="max-width: 10rem">
+        <span class="help">AWS closing posts can be missed. An incident with no update for this long is closed.</span>
+      </div>
     </section>
 
     <div class="savebar" data-savebar>

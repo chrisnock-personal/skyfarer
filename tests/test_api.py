@@ -339,6 +339,17 @@ class ApiAdmin(unittest.TestCase):
         self.assertTrue(fields["ZENDESK_API_TOKEN"]["configured"])
         self.assertEqual(fields["ZENDESK_SUBDOMAIN"]["value"], "acme")
 
+    def test_put_settings_checks_the_aws_quiet_period(self):
+        for bad in ("0", "-3", "2.5", "soon"):
+            response = self.client.put("/api/v1/settings", headers=self.headers,
+                                       json={"values": {"AWS_STALE_DAYS": bad}})
+            self.assertEqual(response.status_code, 400, bad)
+        admin.settings.save.assert_not_called()
+        response = self.client.put("/api/v1/settings", headers=self.headers,
+                                   json={"values": {"AWS_STALE_DAYS": 14}})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(admin.settings.save.call_args.args[1], {"AWS_STALE_DAYS": "14"})
+
     def test_put_settings_cleans_and_saves(self):
         response = self.client.put("/api/v1/settings", headers=self.headers, json={
             "values": {"NOTIFY_MAINTENANCE": True, "POLL_INTERVAL_SECONDS": "60",

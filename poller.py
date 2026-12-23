@@ -347,7 +347,8 @@ def _resolve_stale_aws(conn, dry_run: bool) -> int:
         entry = _ended_entry(rec, rec["region"], "AWS")
         entry = dataclasses.replace(
             entry, link=feeds.AWS_STATUS_PAGE,
-            summary="No update on the AWS status feed for 7 days.")
+            summary=f"No update on the AWS status feed for {feeds.AWS_STALE.days} "
+                    f"day{'' if feeds.AWS_STALE.days == 1 else 's'}.")
         _resolve_incident(conn, rec, entry, dry_run)
         resolved += 1
     return resolved

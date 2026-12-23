@@ -21,6 +21,7 @@ from flask import Blueprint, Response, g, jsonify, request, url_for
 
 import api_errors
 import db
+import feeds
 import history
 import notifiers
 import settings
@@ -378,6 +379,13 @@ def _clean_settings(data: dict) -> tuple[dict, list[str]]:
                 proposed[key] = str(value)
             else:
                 errors.append(f"{f.label} must be one of {', '.join(dict(f.options))}.")
+        elif f.kind == "days":
+            days = feeds.parse_days(value)
+            if days is None:
+                errors.append(f"{f.label} must be a whole number of days from 1 to "
+                              f"{feeds.AWS_STALE_DAYS_MAX}.")
+            else:
+                proposed[key] = str(days)
         elif f.kind == "number":
             try:
                 number = float(value)

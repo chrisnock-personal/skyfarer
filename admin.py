@@ -27,6 +27,7 @@ from flask import (Blueprint, abort, current_app, flash, g, redirect, render_tem
 import api
 import api_errors
 import db
+import feeds
 import history
 import notifiers
 import oidc
@@ -437,6 +438,12 @@ def providers():
             if interval in dict(settings.FIELDS["POLL_INTERVAL_SECONDS"].options) or \
                     interval == effective(values, "POLL_INTERVAL_SECONDS"):
                 proposed["POLL_INTERVAL_SECONDS"] = interval
+            stale = form.get("AWS_STALE_DAYS", "").strip()
+            if feeds.parse_days(stale):
+                proposed["AWS_STALE_DAYS"] = str(feeds.parse_days(stale))
+            elif stale:
+                flash("The AWS quiet period must be a whole number of days from 1 to "
+                      f"{feeds.AWS_STALE_DAYS_MAX}. It wasn't changed.", "bad")
             lines = settings.save(conn, _changes(values, proposed), _actor())
             _saved_message(conn, lines)
             return redirect(url_for("admin.providers"))
@@ -480,6 +487,8 @@ def providers():
     return render_template("settings_providers.html", cards=cards,
                            keywords=settings.split_list(values.get("FILTER_KEYWORDS", "")),
                            interval=current_interval, interval_options=options,
+                           stale_days=effective(values, "AWS_STALE_DAYS"),
+                           stale_max=feeds.AWS_STALE_DAYS_MAX,
                            secrets=secrets, unreadable=unreadable,
                            api_help={f.key: f.help for f in settings.PROVIDER_API_KEY_FIELDS},
                            last_poll=last[0] if last else None)

@@ -2,6 +2,7 @@
 
 import importlib.util
 import pathlib
+import os
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
@@ -91,6 +92,24 @@ class Stale(unittest.TestCase):
                 mock.patch.object(poller, "_resolve_incident") as done:
             self.assertEqual(poller._resolve_stale_aws(None, True), 1)
         self.assertEqual(done.call_args.args[1]["guid"], "old")
+
+    def test_stale_period_is_configurable(self):
+        now = datetime.now(timezone.utc)
+        rows = {"a": {"guid": "a", "provider": "AWS", "region": "eu-west-2", "title": "t",
+                      "last_seen": now - timedelta(days=8)}}
+        with mock.patch.dict(os.environ, {"AWS_STALE_DAYS": "14"}):
+            feeds.configure()
+            with mock.patch.object(poller.db, "get_open_guids", return_value=rows), \
+                    mock.patch.object(poller, "_resolve_incident") as done:
+                self.assertEqual(poller._resolve_stale_aws(None, True), 0)
+        feeds.configure()
+        self.assertEqual(feeds.AWS_STALE, timedelta(days=7))
+
+    def test_days_must_be_positive_and_whole(self):
+        for good in ("1", " 30 ", "3650"):
+            self.assertEqual(feeds.parse_days(good), int(good))
+        for bad in ("", "0", "-1", "1.5", "seven", "3651", "\u00b2"):
+            self.assertIsNone(feeds.parse_days(bad))
 
 
 if __name__ == "__main__":

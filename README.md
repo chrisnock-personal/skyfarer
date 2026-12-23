@@ -221,7 +221,8 @@ apply). Everything else is managed here:
 
 - **Providers and regions.** Each provider can be switched on or off without
   losing its regions. Regions are added as tags, with suggestions of common
-  codes, and there's the keyword filter and the poll interval. DigitalOcean,
+  codes, and there's the keyword filter, the poll interval and how long a quiet
+  AWS incident stays open. DigitalOcean,
   Hetzner and Linode also take an optional read-only account key: it watches
   the regions with your resources and counts them in incidents, without
   configuring those regions by hand. Secrets are replaced or removed the same
@@ -489,7 +490,9 @@ closing post doesn't end another's event. Everything from the first unresolved
 entry to the entry that resolves it is one incident with one ticket. New updates go on the ticket as a single internal note per
 poll cycle, and on the dashboard the row shows the newest update and how many
 there have been. A closing post worded unlike the rest can miss its incident,
-so an AWS incident with no update for 7 days is closed.
+so an AWS incident with no update for 7 days is closed. Change the period under
+Settings > Providers and regions, or with
+`skyfarer settings set AWS_STALE_DAYS=14` (whole days, 1 to 3650).
 
 Azure is handled the same way, because one event's title gets reworded several
 times. Any change to an entry's title or text counts as an update, and entries

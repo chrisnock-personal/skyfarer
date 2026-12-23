@@ -43,12 +43,24 @@ def _env_list(name: str) -> list[str]:
 
 # ─── Configuration ──────────────────────────────────────────────────────────
 
+AWS_STALE_DAYS_DEFAULT = 7
+AWS_STALE_DAYS_MAX = 3650
+
+
+def parse_days(value: str) -> Optional[int]:
+    """A positive whole number of days, or None."""
+    text = str(value).strip()
+    if not (text.isascii() and text.isdigit()) or not 1 <= int(text) <= AWS_STALE_DAYS_MAX:
+        return None
+    return int(text)
+
+
 def configure() -> None:
     """Read the settings from the environment. settings.apply() puts the
     database's values there and calls this before every poll, so a change made
     in the dashboard applies from the next one. Regions discovered from an
     account API are added again by the poller after this runs."""
-    global AWS_REGIONS, OVH_REGIONS, AZURE_REGIONS, GCP_REGIONS, HETZNER_REGIONS
+    global AWS_STALE, AWS_REGIONS, OVH_REGIONS, AZURE_REGIONS, GCP_REGIONS, HETZNER_REGIONS
     global FILTER_KEYWORDS, OVH_FEED_URL, AZURE_FEED_URL, GCP_INCIDENTS_URL, HETZNER_FEED_URL
     global DISCOVERED_REGIONS
     DISCOVERED_REGIONS = {}
@@ -58,6 +70,7 @@ def configure() -> None:
     GCP_REGIONS = _env_list("GCP_REGIONS")
     HETZNER_REGIONS = _env_list("HETZNER_REGIONS")
     FILTER_KEYWORDS = _env_list("FILTER_KEYWORDS")
+    AWS_STALE = timedelta(days=parse_days(os.getenv("AWS_STALE_DAYS", "")) or AWS_STALE_DAYS_DEFAULT)
 
     # Feed addresses stay in .env: they only change for testing.
     OVH_FEED_URL = os.getenv("OVH_FEED_URL", "https://public-cloud.status-ovhcloud.com/history.rss")
@@ -100,7 +113,6 @@ def apply_discovered(discovered: dict[str, dict]) -> None:
 configure()
 
 AWS_STATUS_PAGE = "https://health.aws.amazon.com/health/status"
-AWS_STALE = timedelta(days=7)
 AWS_FEED_TEMPLATE = "https://status.aws.amazon.com/rss/multipleservices-{region}.rss"
 AZURE_STATUS_PAGE = "https://azure.status.microsoft/en-us/status/"
 GCP_STATUS_PAGE = "https://status.cloud.google.com/"

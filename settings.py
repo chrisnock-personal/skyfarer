@@ -48,7 +48,7 @@ MIN_PASSWORD = 12
 class Field:
     key: str
     label: str
-    kind: str = "text"     # text | list | select | secret | bool | json | number | events | template
+    kind: str = "text"     # text | list | select | secret | bool | json | number | days | events | template
     help: str = ""
     options: tuple = ()    # (value, label) pairs for select
     default: str = ""
@@ -121,6 +121,9 @@ GENERAL = (
     Field("POLL_INTERVAL_SECONDS", "Poll every", "select",
           options=(("60", "1 minute"), ("120", "2 minutes"), ("300", "5 minutes"),
                    ("600", "10 minutes"), ("900", "15 minutes")), default="300"),
+    Field("AWS_STALE_DAYS", "Close a quiet AWS incident after (days)", "days",
+          default=str(feeds.AWS_STALE_DAYS_DEFAULT),
+          help="AWS closing posts can be missed. An incident with no update for this long is closed."),
 )
 
 RULES = (
