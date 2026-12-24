@@ -173,3 +173,33 @@ class Passwords(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StoredSecretDestinations(unittest.TestCase):
+    def test_changed_address_needs_the_secret_again(self):
+        stored = {"ZENDESK_SUBDOMAIN": "old", "ZENDESK_API_TOKEN": "kept-token"}
+        problems = settings.destination_errors(stored, {"ZENDESK_SUBDOMAIN": "new"})
+        self.assertEqual(len(problems), 1)
+        self.assertIn("must be entered again", problems[0])
+
+    def test_blank_secret_field_counts_as_kept(self):
+        stored = {"ZENDESK_SUBDOMAIN": "old", "ZENDESK_API_TOKEN": "kept-token"}
+        self.assertTrue(settings.destination_errors(stored, {"ZENDESK_SUBDOMAIN": "new", "ZENDESK_API_TOKEN": ""}))
+
+    def test_new_secret_or_cleared_secret_is_fine(self):
+        stored = {"ZENDESK_SUBDOMAIN": "old", "ZENDESK_API_TOKEN": "kept-token"}
+        self.assertEqual(settings.destination_errors(
+            stored, {"ZENDESK_SUBDOMAIN": "new", "ZENDESK_API_TOKEN": "typed-again"}), [])
+        self.assertEqual(settings.destination_errors(
+            stored, {"ZENDESK_SUBDOMAIN": "new", "ZENDESK_API_TOKEN": None}), [])
+
+    def test_unchanged_address_or_no_stored_secret_is_fine(self):
+        stored = {"ZENDESK_SUBDOMAIN": "same", "ZENDESK_API_TOKEN": "kept-token"}
+        self.assertEqual(settings.destination_errors(stored, {"ZENDESK_SUBDOMAIN": "same"}), [])
+        self.assertEqual(settings.destination_errors(
+            {"ZENDESK_SUBDOMAIN": "old"}, {"ZENDESK_SUBDOMAIN": "new"}), [])
+
+    def test_every_secret_has_a_destination_field(self):
+        for secret, destination in settings.SECRET_DESTINATIONS.items():
+            self.assertTrue(settings.is_secret(secret), secret)
+            self.assertFalse(settings.is_secret(destination), destination)

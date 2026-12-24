@@ -873,3 +873,43 @@ class StableIdUpdates(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AddressGuards(unittest.TestCase):
+    def test_vendor_address_must_be_https_on_the_vendor_domain(self):
+        self.assertIsNone(notifiers._address_error("x", "https://yourco.service-now.com", (".service-now.com",)))
+        self.assertIn("https://", notifiers._address_error("x", "http://yourco.service-now.com", (".service-now.com",)))
+        self.assertIn("must be on", notifiers._address_error("x", "https://evil.example.net", (".service-now.com",)))
+        self.assertIn("must be on", notifiers._address_error("x", "https://service-now.com.evil.example.net", (".service-now.com",)))
+        self.assertIsNone(notifiers._address_error("x", "", (".service-now.com",)))
+
+    def test_jira_site_only_needs_https(self):
+        self.assertIsNone(notifiers._address_error("x", "https://jira.example.net", ()))
+        self.assertIn("https://", notifiers._address_error("x", "http://jira.example.net", ()))
+
+    def test_zendesk_subdomain_is_one_label(self):
+        self.assertIsNotNone(notifiers.ZENDESK_SUBDOMAIN_RE.match("yourcompany"))
+        self.assertIsNotNone(notifiers.ZENDESK_SUBDOMAIN_RE.match("your-company2"))
+        for bad in ("evil.example.net", "a/b", "a@b", "-start", ""):
+            self.assertIsNone(notifiers.ZENDESK_SUBDOMAIN_RE.match(bad), bad)
+
+    def test_config_errors_report_bad_addresses(self):
+        with mock.patch.object(notifiers, "SERVICENOW_URL", "https://evil.example.net"), \
+                mock.patch.object(notifiers, "FRESHDESK_URL", "http://yourco.freshdesk.com"), \
+                mock.patch.object(notifiers, "ZENDESK_SUBDOMAIN", "a/b"):
+            errors = " | ".join(notifiers.config_errors())
+        self.assertIn("ServiceNow instance must be on", errors)
+        self.assertIn("Freshdesk domain must be an https://", errors)
+        self.assertIn("Zendesk subdomain", errors)
+
+    def test_changed_webhook_address_needs_headers_and_secret_again(self):
+        old = notifiers.Webhook(id=1, name="w", url="https://a.example.net/hook",
+                                headers="X-Key: 1", secret="s3cret")
+        errors = notifiers.stored_secret_errors(old, "https://b.example.net/hook", "", "")
+        self.assertEqual(len(errors), 2)
+        self.assertEqual(notifiers.stored_secret_errors(
+            old, "https://b.example.net/hook", "X-Key: 2", "new-secret"), [])
+        self.assertEqual(notifiers.stored_secret_errors(
+            old, "https://b.example.net/hook", "", "", True, True), [])
+        self.assertEqual(notifiers.stored_secret_errors(old, "https://a.example.net/hook", "", ""), [])
+        self.assertEqual(notifiers.stored_secret_errors(None, "https://b.example.net/hook", "", ""), [])

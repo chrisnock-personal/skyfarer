@@ -949,6 +949,20 @@ def webhook_body(row: dict, hook: Webhook) -> str:
     return _PLACEHOLDER.sub(fill, hook.template)
 
 
+def stored_secret_errors(old: Optional[Webhook], url: str, headers: str, secret: str,
+                         remove_headers: bool = False, remove_secret: bool = False) -> list[str]:
+    """A webhook's stored headers and secret go to its address. When the
+    address changes, they have to be entered again."""
+    if old is None or url == old.url:
+        return []
+    errors = []
+    if old.secret and not secret and not remove_secret:
+        errors.append("The webhook secret must be entered again, because the address changed.")
+    if old.headers and not headers and not remove_headers:
+        errors.append("The webhook headers must be entered again, because the address changed.")
+    return errors
+
+
 def webhook_errors(hook: Webhook) -> list[str]:
     """What's wrong with a webhook's settings, as messages for the person
     editing it."""
@@ -1110,9 +1124,35 @@ def enabled_channels() -> list[str]:
     return channels
 
 
+ZENDESK_SUBDOMAIN_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", re.IGNORECASE)
+
+
+def _address_error(name: str, url: str, suffixes: tuple) -> Optional[str]:
+    """A vendor address must be HTTPS. A SaaS vendor's address must also be on
+    the vendor's own domain, so a stored API key is never sent elsewhere."""
+    if not url:
+        return None
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or not host:
+        return f"{name} must be an https:// address"
+    if suffixes and not any(host == s.lstrip(".") or host.endswith(s) for s in suffixes):
+        return f"{name} must be on {' or '.join(s.lstrip('.') for s in suffixes)}"
+    return None
+
+
 def config_errors() -> list[str]:
     """Mistakes to report before they cause a failed delivery."""
     errors = []
+    if ZENDESK_SUBDOMAIN and not ZENDESK_SUBDOMAIN_RE.match(ZENDESK_SUBDOMAIN):
+        errors.append("The Zendesk subdomain must be a name like yourcompany, without dots or slashes")
+    for message in (
+            _address_error("The ServiceNow instance", SERVICENOW_URL, (".service-now.com",)),
+            _address_error("The Freshdesk domain", FRESHDESK_URL, (".freshdesk.com",)),
+            _address_error("The Freshservice domain", FRESHSERVICE_URL, (".freshservice.com",)),
+            _address_error("The Jira Service Management site", JSM_URL, ())):
+        if message:
+            errors.append(message)
     if any((ZENDESK_SUBDOMAIN, ZENDESK_EMAIL, ZENDESK_API_TOKEN)) and not all(
             (ZENDESK_SUBDOMAIN, ZENDESK_EMAIL, ZENDESK_API_TOKEN)):
         errors.append("Zendesk needs a subdomain, an agent email and an API token")

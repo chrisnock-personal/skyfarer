@@ -940,13 +940,16 @@ def _hook_form(form, hook_id: Optional[int], existing: Optional[notifiers.Webhoo
             "secret": form.get("secret", "").strip(),
             "remove_headers": bool(form.get("remove_headers")),
             "remove_secret": bool(form.get("remove_secret"))}
+    errors = notifiers.stored_secret_errors(
+        existing, data["url"], data["headers"], data["secret"],
+        data["remove_headers"], data["remove_secret"])
     trial = notifiers.Webhook(
         id=hook_id or 0, name=data["name"], url=data["url"], method=data["method"],
         headers="" if data["remove_headers"] else (data["headers"] or (existing.headers if existing else "")),
         template=data["template"], content_type=data["content_type"],
         secret=data["secret"] or (existing.secret if existing else ""),
         events=settings.split_list(data["events"]))
-    return data, notifiers.webhook_errors(trial)
+    return data, errors + notifiers.webhook_errors(trial)
 
 
 @bp.post("/settings/webhooks/new")
