@@ -584,12 +584,44 @@ def apply(conn=None) -> dict[str, str]:
         return run(c)
 
 
+# A stored secret is only sent to the address it was entered for. When the
+# address field changes, the secret has to be entered again.
+SECRET_DESTINATIONS = {
+    "ZENDESK_API_TOKEN": "ZENDESK_SUBDOMAIN",
+    "SERVICENOW_PASSWORD": "SERVICENOW_INSTANCE",
+    "SERVICENOW_TOKEN": "SERVICENOW_INSTANCE",
+    "JSM_API_TOKEN": "JSM_SITE",
+    "FRESHDESK_API_KEY": "FRESHDESK_DOMAIN",
+    "FRESHSERVICE_API_KEY": "FRESHSERVICE_DOMAIN",
+    "SNMP_COMMUNITY": "SNMP_TRAP_TARGETS",
+    "OIDC_CLIENT_SECRET": "OIDC_ISSUER",
+}
+
+
+def destination_errors(values: dict, changes: dict[str, Optional[str]]) -> list[str]:
+    """Stored secrets whose destination is changing without a new secret."""
+    errors = []
+    for secret, destination in SECRET_DESTINATIONS.items():
+        if not values.get(secret) or destination not in changes:
+            continue
+        new_dest = (changes[destination] or "").strip()
+        if new_dest == (values.get(destination) or "").strip():
+            continue
+        if changes.get(secret) is None and secret in changes:
+            continue  # explicitly cleared
+        if (changes.get(secret) or "").strip():
+            continue  # a new secret was given
+        errors.append(f"{label(secret)} must be entered again, because {label(destination)} changed.")
+    return errors
+
+
 def check(conn, changes: dict[str, Optional[str]], hooks: Optional[list] = None) -> list[str]:
     """The problems the stored settings would have with these changes made,
     without saving them. Configures this process with the trial values and
     puts the stored ones back afterwards."""
     unreadable: set = set()
     values = load(conn, unreadable)
+    problems = destination_errors(values, changes)
     trial = dict(values)
     for k, v in changes.items():
         if (v or "").strip():
@@ -601,7 +633,7 @@ def check(conn, changes: dict[str, Optional[str]], hooks: Optional[list] = None)
     with _apply_lock:
         try:
             _configure(trial, current_hooks if hooks is None else hooks)
-            problems = notifiers.config_errors()
+            problems += notifiers.config_errors()
         finally:
             _configure(values, current_hooks)
     # The sign-in settings have no poller to check them, so check them here:

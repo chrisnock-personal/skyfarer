@@ -458,6 +458,9 @@ def _hook_payload(data: dict, existing: Optional[dict] = None) -> tuple[dict, li
         "remove_secret": as_bool(data.get("remove_secret", False)),
     }
     old = existing["hook"] if existing else None
+    errors = notifiers.stored_secret_errors(
+        old, form["url"], form["headers"], form["secret"],
+        form["remove_headers"], form["remove_secret"])
     trial = notifiers.Webhook(
         id=existing["id"] if existing else 0, name=form["name"], url=form["url"],
         method=form["method"],
@@ -465,7 +468,7 @@ def _hook_payload(data: dict, existing: Optional[dict] = None) -> tuple[dict, li
         template=form["template"], content_type=form["content_type"],
         secret=form["secret"] or (old.secret if old else ""),
         events=settings.split_list(form["events"]))
-    return form, notifiers.webhook_errors(trial)
+    return form, errors + notifiers.webhook_errors(trial)
 
 
 def _hook_info(w: dict) -> dict:
