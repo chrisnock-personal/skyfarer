@@ -431,7 +431,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     profile = cli.load_profile(args.profile)
-    url = args.url or profile.get("url", "http://127.0.0.1:8080")
+    url = args.url or profile.get("url", "https://127.0.0.1:8443")
     token = args.token or profile.get("token", "")
     if not token:
         print("skyfarer-mcp: set SKYFARER_TOKEN (or [profiles.NAME] token) to a "

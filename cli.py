@@ -155,6 +155,20 @@ def output(value, as_json: bool, columns: list[str]) -> None:
         print(json.dumps(value, indent=2))
 
 
+def _allow_json_after_subcommand(parser: argparse.ArgumentParser) -> None:
+    """`--json` is a global flag, but scripts also write it after the subcommand
+    (`skyfarer incidents list --json`). Each subcommand accepts it too, with a
+    SUPPRESS default so the global flag's value is not overwritten."""
+    for action in parser._actions:
+        if not isinstance(action, argparse._SubParsersAction):
+            continue
+        for sub in action.choices.values():
+            if not any("--json" in a.option_strings for a in sub._actions):
+                sub.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
+                                 help="Stable JSON output for scripts")
+            _allow_json_after_subcommand(sub)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="skyfarer", description="Command-line client for Skyfarer.")
     p.add_argument("--profile", default=os.getenv("SKYFARER_PROFILE", "default"))
@@ -297,6 +311,7 @@ def build_parser() -> argparse.ArgumentParser:
     boot.add_argument("--token", default=os.getenv("SKYFARER_BOOTSTRAP_ADMIN_TOKEN", ""))
     boot.add_argument("--secret", default=os.getenv("SKYFARER_BOOTSTRAP_SECRET", ""),
                       help="The server's SKYFARER_BOOTSTRAP_SECRET")
+    _allow_json_after_subcommand(p)
     return p
 
 
@@ -315,7 +330,7 @@ def hook_payload(args) -> dict:
 
 def run(args: argparse.Namespace) -> int:
     profile = load_profile(args.profile)
-    url = args.server_url or profile.get("url", "http://127.0.0.1:8080")
+    url = args.server_url or profile.get("url", "https://127.0.0.1:8443")
     token = args.bearer_token or profile.get("token", "")
     if args.command == "bootstrap":
         if not args.secret:

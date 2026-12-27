@@ -167,7 +167,8 @@ are startup settings, not dashboard settings: set `SKYFARER_API_RATE_LIMIT` and
 restart it after changing them.
 
 ```sh
-export SKYFARER_URL=http://127.0.0.1:8080
+export SKYFARER_URL=https://127.0.0.1:8443
+export SSL_CERT_FILE=./cert.pem        # copy of the self-signed cert.pem from the skyfarer_certs volume
 export SKYFARER_TOKEN=sk_live_…        # or put both in ~/.config/skyfarer/config.toml
 skyfarer status
 skyfarer incidents list --state open --json
@@ -385,7 +386,7 @@ The delivery queue: one row per notice per channel. See
 | Column | Type | Notes |
 |--------|------|-------|
 | incident_id | integer | FK to `incidents.id` |
-| channel | text | `zendesk`, `servicenow`, `pushover`, `pagerduty`, `teams` or `snmp` |
+| channel | text | `zendesk`, `servicenow`, `jsm`, `freshdesk`, `freshservice`, `pushover`, `pagerduty`, `teams` or `snmp`; each outbound webhook is `webhook-<id>` |
 | event | text | `opened`, `updated` or `resolved` |
 | payload | jsonb | the notice's content |
 | status | text | `pending`, `sent` or `failed` |
