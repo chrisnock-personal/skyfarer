@@ -712,6 +712,9 @@ def put_rules():
         if not isinstance(events, list):
             events = settings.split_list(str(events))
         proposed["NOTIFY_EVENTS"] = ",".join(e for e in notifiers.EVENTS if e in events)
+        if not proposed["NOTIFY_EVENTS"]:
+            # GH #55: an empty list is stored as "not set", which falls back to opened and resolved.
+            errors.append("Pick at least one alert event: opened, updated or resolved.")
     if "maintenance" in data:
         proposed["NOTIFY_MAINTENANCE"] = "true" if as_bool(data["maintenance"]) else "false"
     for key, field in (("NOTIFY_MAX_AGE_HOURS", "max_age_hours"),
