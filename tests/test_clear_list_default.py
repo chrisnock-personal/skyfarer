@@ -31,5 +31,19 @@ class EmptiedTags(unittest.TestCase):
         save.assert_not_called()
 
 
+class EmptiedTagsApi(unittest.TestCase):
+    """GH #56: the API PATCH refuses an emptied list field the same way as the screen."""
+
+    def test_api_empty_tags_are_refused(self):
+        import api
+        c = settings.CHANNEL_BY_ID["freshdesk"]
+        for empty in ([], ""):
+            proposed, errors = api._clean_channel(c, {"FRESHDESK_TAGS": empty})
+            self.assertTrue(any("cannot be empty" in e for e in errors), (empty, errors))
+        proposed, errors = api._clean_channel(c, {"FRESHDESK_TAGS": ["urgent"]})
+        self.assertEqual(errors, [])
+        self.assertEqual(proposed["FRESHDESK_TAGS"], "urgent")
+
+
 if __name__ == "__main__":
     unittest.main()
