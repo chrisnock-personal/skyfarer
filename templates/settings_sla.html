@@ -15,15 +15,15 @@
   <section class="card pad" aria-labelledby="sla-h">
     <div class="group-head">
       <h2 id="sla-h">Availability targets</h2>
-      <p class="hint">Percentages, up to two decimal places. Leave blank to use {{ '%.2f'|format(default) }}%. Downtime is measured from each status-page incident's own start and end times; planned maintenance is excluded.</p>
+      <p class="hint">Percentages, up to four decimal places, such as 99.999. Leave blank to use {{ '%.2f'|format(default) }}%. Downtime is measured from each status-page incident's own start and end times; planned maintenance is excluded.</p>
     </div>
     <div class="form-grid">
       {% for c in cards %}
         <div class="field">
           <label for="{{ c.key }}">{{ c.p.label }}</label>
           <input class="input short" id="{{ c.key }}" name="{{ c.key }}" type="number"
-                 min="0" max="100" step="0.01" value="{{ c.value }}"
-                 placeholder="{{ '%.2f'|format(c.effective) }}">
+                 min="0" max="100" step="0.0001" value="{{ c.value }}"
+                 placeholder="{{ c.placeholder }}">
           <span class="hint">{{ c.p.about }}</span>
         </div>
       {% endfor %}

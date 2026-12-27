@@ -636,8 +636,11 @@ def sla():
                 if not 0 <= value <= 100:
                     errors.append(f"{p.label}: the target must be between 0 and 100%.")
                     continue
+                if history.target_refused(value):
+                    errors.append(f"{p.label}: use at most four decimal places, such as 99.999.")
+                    continue
                 if abs(value - history.target_value(values, p.name)) >= 1e-9:
-                    proposed[key] = f"{value:.2f}"
+                    proposed[key] = history.target_text(value)
             if errors:
                 conn.rollback()
             else:
@@ -651,6 +654,7 @@ def sla():
                       "value": (submitted.get(key, "") if submitted is not None
                                 else values.get(key, "")),
                       "effective": history.target_value(values, p.name),
+                      "placeholder": history.target_text(history.target_value(values, p.name)),
                       "custom": key in values})
     return render_template("settings_sla.html", cards=cards, errors=errors,
                            default=history.DEFAULT_TARGET)
