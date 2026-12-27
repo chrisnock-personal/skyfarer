@@ -207,6 +207,8 @@ class OverviewLayout(unittest.TestCase):
             search: getComputedStyle(document.querySelector('.search-btn')).display})""")
         self.assertNotEqual(shown["nav"], "none")
         self.assertEqual(shown["menu"], "none")
+        self.assertEqual(page.locator(".nav-signout").evaluate("el => getComputedStyle(el).display"), "none",
+                         "only the account block has Sign out on a desktop")
         self.assertEqual(shown["search"], "none")
         page.close()
 
@@ -217,7 +219,10 @@ class PhoneHeaderSignedIn(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        from playwright.sync_api import sync_playwright
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:  # pragma: no cover
+            raise unittest.SkipTest("playwright not installed")
         cls._pw = sync_playwright().start()
         try:
             cls.browser = cls._pw.chromium.launch()

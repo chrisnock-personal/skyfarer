@@ -148,7 +148,7 @@ footer { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; j
 nav.sections a.current { background: var(--surface2); color: var(--text); font-weight: 600; }
 .who { display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 4px; border: 1px solid var(--border); border-radius: 999px; }
 .who form { margin: 0; }
-.nav-signout { margin: 0; }
+.nav-signout { display: none; margin: 0; }
 .avatar { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--surface2); font-size: 13px; font-weight: 600; flex: none; }
 .who-name { font-size: 14px; font-weight: 600; white-space: nowrap; }
 .badge.role-admin { color: var(--on-accent); background: var(--accent); }
@@ -347,7 +347,6 @@ details.replace .new { display: flex; flex-direction: column; gap: 8px; }
   .who form { display: none; }
   .tools { justify-content: flex-start; }
   #nav-toggle:checked ~ nav.sections .nav-signout { display: block; order: 11; flex: 1 1 100%; }
-  .nav-signout { display: none; }
 }
 @media (min-width: 561px) {
   .nav-toggle { display: none; }
