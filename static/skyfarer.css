@@ -310,3 +310,30 @@ details.replace .new { display: flex; flex-direction: column; gap: 8px; }
   .range .seg { width: 100%; }
   .range .seg a { flex: 1 1 0; justify-content: center; }
 }
+
+/* ─── Phone header in one row (#53): Skyfarer, search icon, Menu, account ── */
+.nav-toggle { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; margin: 0; }
+.menu-btn, .search-btn {
+  display: none; align-items: center; justify-content: center; gap: 6px; flex: none;
+  min-height: 44px; min-width: 44px; padding: 0 12px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--bg); color: var(--text2); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+}
+#nav-toggle:focus-visible + .menu-btn, #search-toggle:focus-visible + .search-btn { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 560px) {
+  header.top { flex-wrap: nowrap; gap: 8px; padding: 10px 16px; }
+  header.top:has(#nav-toggle:checked) { flex-wrap: wrap; }
+  .brand span { font-size: 18px; }
+  .menu-btn, .search-btn { display: inline-flex; }
+  nav.sections { display: none; }
+  #nav-toggle:checked ~ nav.sections { display: flex; order: 10; flex: 1 1 100%; padding-top: 8px; border-top: 1px solid var(--border); }
+  .tools { flex: 1 1 auto; flex-wrap: nowrap; gap: 8px; min-width: 0; }
+  .tools .search { display: none; }
+  #search-toggle:checked ~ .search { display: flex; order: 20; flex: 1 1 100%; }
+  #search-toggle:checked ~ .search-btn { border-color: var(--accent); }
+  .tools:has(#search-toggle:checked) { flex-wrap: wrap; }
+  .who { padding: 2px; }
+  .who .badge { display: none; }
+}
+@media (min-width: 561px) {
+  .nav-toggle { display: none; }
+}

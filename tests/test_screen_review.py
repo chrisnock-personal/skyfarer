@@ -156,5 +156,39 @@ class OverviewLayout(unittest.TestCase):
         page.close()
 
 
+    def test_phone_header_is_one_row_with_menu_and_search_icon(self):
+        page = self._open(390)
+        m = page.evaluate("""() => {
+            const vis = (sel) => { const el = document.querySelector(sel);
+                return !!el && getComputedStyle(el).display !== 'none'; };
+            const h = document.querySelector('header.top').getBoundingClientRect().height;
+            return {height: h, navShown: vis('nav.sections'), menu: vis('.menu-btn'),
+                    search: vis('.search-btn'), searchForm: vis('.tools .search'),
+                    overflow: document.documentElement.scrollWidth - window.innerWidth};
+        }""")
+        self.assertLess(m["height"], 80, "header stays on one row when the menu is closed")
+        self.assertFalse(m["navShown"], "the links are behind Menu on a phone")
+        self.assertTrue(m["menu"] and m["search"], "Menu and the search icon are shown")
+        self.assertFalse(m["searchForm"], "the search box waits behind the icon")
+        self.assertEqual(m["overflow"], 0)
+        page.click(".menu-btn")
+        self.assertTrue(page.is_visible("nav.sections a"), "Menu shows the section links")
+        page.click(".search-btn")
+        self.assertTrue(page.is_visible(".tools .search input"), "the search icon opens the search box")
+        if self.shots:
+            page.screenshot(path=os.path.join(self.shots, "header-390.png"))
+        page.close()
+
+    def test_desktop_header_is_unchanged_by_the_phone_menu(self):
+        page = self._open(1100)
+        shown = page.evaluate("""() => ({nav: getComputedStyle(document.querySelector('nav.sections')).display,
+            menu: getComputedStyle(document.querySelector('.menu-btn')).display,
+            search: getComputedStyle(document.querySelector('.search-btn')).display})""")
+        self.assertNotEqual(shown["nav"], "none")
+        self.assertEqual(shown["menu"], "none")
+        self.assertEqual(shown["search"], "none")
+        page.close()
+
+
 if __name__ == "__main__":
     unittest.main()
