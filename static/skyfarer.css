@@ -287,3 +287,34 @@ details.replace .new { display: flex; flex-direction: column; gap: 8px; }
 .panel .foot { padding: 14px 20px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); }
 .badge.ongoing { color: var(--warn); background: var(--warn-bg); }
 .badge.incident { color: var(--info); background: var(--info-bg); }
+
+/* ─── Screen review (#49, #53): phone header, KPI grid, date row, not-watched ── */
+.not-watched summary { list-style: none; cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.not-watched summary::-webkit-details-marker { display: none; }
+.not-watched .link { font-size: 13px; font-weight: 600; color: var(--accent); }
+.not-watched[open] .link::after { content: " (hide)"; font-weight: 400; color: var(--muted); }
+.custom input[type="date"] { min-height: 36px; border-radius: 8px; }
+@media (min-width: 900px) {
+  header.top { flex-wrap: nowrap; }
+  header.top .tools { flex: 1 1 0; min-width: 0; flex-wrap: nowrap; }
+  header.top .search { flex: 0 1 300px; min-width: 140px; }
+}
+/* Signed in, 900–1199 px: the account keeps its avatar and Sign out; the name and role badge go. */
+@media (min-width: 900px) and (max-width: 1199px) {
+  header.top .who-name, header.top .who .badge { display: none; }
+  header.top nav.sections a { padding: 10px 10px; }
+  header.top { column-gap: 12px; flex-wrap: wrap; }
+  /* Search and account drop to their own row only when the nav no longer fits beside them. */
+  header.top .tools { flex: 1 1 300px; flex-wrap: nowrap; }
+}
+@media (max-width: 560px) {
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpi .value { font-size: 30px; }
+  .custom { flex-wrap: wrap; width: 100%; }
+  .custom input[type="date"] { flex: 1 1 100%; width: 100%; }
+  .custom span[aria-hidden="true"] { display: none; }
+  .custom button { flex: 1 1 100%; min-height: 44px; }
+  .range { width: 100%; }
+  .range .seg { width: 100%; }
+  .range .seg a { flex: 1 1 0; justify-content: center; }
+}

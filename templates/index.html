@@ -84,7 +84,12 @@
   <section id="providers" aria-labelledby="providers-h">
     <div class="section-head">
       <h2 id="providers-h">Providers</h2>
-      {% if providers_off %}<span class="note" style="font-size: 13px; color: var(--muted)">Not watched: {{ providers_off|join(', ') }}</span>{% endif %}
+      {% if providers_off %}
+        <details class="not-watched">
+          <summary><span class="note" style="font-size: 13px; color: var(--muted)">Not watched: {{ providers_off|length }}</span> <span class="link">Show full list</span></summary>
+          <p class="note" style="font-size: 13px; color: var(--muted); margin: 8px 0 0">{{ providers_off|join(', ') }}</p>
+        </details>
+      {% endif %}
     </div>
     {% if providers %}
     <div class="providers">
@@ -98,7 +103,14 @@
       {% endfor %}
     </div>
     {% else %}
-      <div class="card empty" style="margin-top: 12px">No provider has regions set. See the *_REGIONS settings in .env.</div>
+      <div class="card empty" style="margin-top: 12px">
+        <p style="margin: 0">No provider has regions set yet.</p>
+        {% if current_user and current_user.role == 'admin' %}
+          <a class="btn" style="margin-top: 12px" href="{{ url_for('admin.providers') }}">Open Settings › Regions</a>
+        {% else %}
+          <p style="margin: 8px 0 0">Ask an admin to add a region in Settings.</p>
+        {% endif %}
+      </div>
     {% endif %}
   </section>
 
@@ -195,6 +207,8 @@
           </tbody>
         </table>
       </div>
+      {% elif not providers %}
+        <div class="empty">Not watching any providers yet. Add a region in Settings to start.</div>
       {% else %}
         <div class="empty">No incidents match this filter.</div>
       {% endif %}
