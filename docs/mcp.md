@@ -13,6 +13,7 @@ The server is installed alongside the CLI, from the container image or with
 
 ```sh
 export SKYFARER_URL=https://127.0.0.1:8443
+export SSL_CERT_FILE=/full/path/to/cert.pem   # copy of the self-signed cert.pem from the skyfarer_certs volume
 export SKYFARER_TOKEN=sk_live_…        # or put both in a CLI profile
 skyfarer-mcp                           # read-only tools
 skyfarer-mcp --allow-writes            # also expose admin tools
@@ -33,6 +34,7 @@ For an MCP client such as Claude Desktop, add a server entry like this:
       "command": "skyfarer-mcp",
       "env": {
         "SKYFARER_URL": "https://127.0.0.1:8443",
+        "SSL_CERT_FILE": "/full/path/to/cert.pem",
         "SKYFARER_TOKEN": "sk_live_…"
       }
     }

@@ -29,6 +29,7 @@ and an API token:
       "command": "skyfarer-mcp",
       "env": {
         "SKYFARER_URL": "https://127.0.0.1:8443",
+        "SSL_CERT_FILE": "/full/path/to/cert.pem",
         "SKYFARER_TOKEN": "<token from Settings > API tokens>"
       }
     }
