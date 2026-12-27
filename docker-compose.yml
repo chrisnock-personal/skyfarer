@@ -1,8 +1,18 @@
 name: skyfarer
 
+# Container logs: json-file keeps at most 4 x 50 MB (200 MB) per service, then
+# rotates. Docker's json-file driver has no age limit, so the 30-day log age
+# limit is not enforced by this file.
+x-container-logs: &container-logs
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "4"
+
 services:
 
   db:
+    logging: *container-logs
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
@@ -20,6 +30,7 @@ services:
       retries: 5
 
   poller:
+    logging: *container-logs
     build: .
     restart: unless-stopped
     depends_on:
@@ -31,6 +42,7 @@ services:
       POSTGRES_HOST: db
 
   dashboard:
+    logging: *container-logs
     build: .
     restart: unless-stopped
     # Makes a self-signed certificate on first start, then runs gunicorn with
