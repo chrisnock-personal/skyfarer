@@ -417,6 +417,9 @@ def _clean_channel(c, data: dict) -> tuple[dict, list[str]]:
         elif f.kind in ("list", "events"):
             values = value if isinstance(value, list) else str(value).split(",")
             proposed[f.key] = settings.join_list(values)
+            # GH #56: an emptied list with a default would silently come back as the default.
+            if f.kind == "list" and f.default and not proposed[f.key]:
+                errors.append(f"{c.name} {f.label} cannot be empty. Send at least one value.")
         elif f.kind == "select":
             if str(value) in dict(f.options):
                 proposed[f.key] = str(value)
