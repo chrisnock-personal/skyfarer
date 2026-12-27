@@ -118,6 +118,8 @@ class CertificateFiles(unittest.TestCase):
 
 class ServerConfig(unittest.TestCase):
     def config(self, **env):
+        # gunicorn.conf.py refuses to load without a key (#60); give it a test key.
+        env = {"SKYFARER_SECRET_KEY": "test-only-key-0123456789", **env}
         with mock.patch.dict(os.environ, env):
             return runpy.run_path(os.path.join(ROOT, "gunicorn.conf.py"))
 
