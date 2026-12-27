@@ -8,7 +8,14 @@ setup code and the sign-in throttle live in Postgres, so workers share them.
 import os
 import ssl
 
+import settings
 import tls
+
+# Refuse to start before any worker forks. A worker that exits on a bad key
+# makes the master respawn it forever, so the socket looks open and requests hang.
+_key_problem = settings.secret_key_problem()
+if _key_problem:
+    raise SystemExit(_key_problem)
 
 wsgi_app = "wsgi:app"
 workers = int(os.getenv("DASHBOARD_WORKERS", "2"))
