@@ -296,8 +296,16 @@ details.replace .new { display: flex; flex-direction: column; gap: 8px; }
 .custom input[type="date"] { min-height: 36px; border-radius: 8px; }
 @media (min-width: 900px) {
   header.top { flex-wrap: nowrap; }
-  header.top .tools { flex: 1 1 0; min-width: 0; }
-  header.top .search { flex: 0 1 300px; min-width: 200px; }
+  header.top .tools { flex: 1 1 0; min-width: 0; flex-wrap: nowrap; }
+  header.top .search { flex: 0 1 300px; min-width: 140px; }
+}
+/* Signed in, 900–1199 px: the account keeps its avatar and Sign out; the name and role badge go. */
+@media (min-width: 900px) and (max-width: 1199px) {
+  header.top .who-name, header.top .who .badge { display: none; }
+  header.top nav.sections a { padding: 10px 10px; }
+  header.top { column-gap: 12px; flex-wrap: wrap; }
+  /* Search and account drop to their own row only when the nav no longer fits beside them. */
+  header.top .tools { flex: 1 1 300px; flex-wrap: nowrap; }
 }
 @media (max-width: 560px) {
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
