@@ -256,6 +256,8 @@ class PhoneHeaderSignedIn(unittest.TestCase):
                 page.click(".menu-btn", timeout=3000)          # close again
                 page.click(".search-btn", timeout=3000)
                 self.assertTrue(page.is_visible(".tools .search input"), "the icon opens search")
+                right = page.evaluate("() => document.querySelector('.tools .search').getBoundingClientRect().right")
+                self.assertLessEqual(right, width, "open search box stays on screen")
                 if self.shots_dir():
                     page.screenshot(path=os.path.join(self.shots_dir(), f"header-signed-in-{width}.png"))
                 page.close()

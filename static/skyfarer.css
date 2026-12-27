@@ -340,6 +340,8 @@ details.replace .new { display: flex; flex-direction: column; gap: 8px; }
   #search-toggle:checked ~ .search { display: flex; order: 20; flex: 1 1 100%; }
   #search-toggle:checked ~ .search-btn { border-color: var(--accent); }
   .tools:has(#search-toggle:checked) { flex-wrap: wrap; }
+  header.top:has(#search-toggle:checked) .tools { flex: 1 1 100%; }
+  #search-toggle:checked ~ .search { min-width: 0; max-width: 100%; box-sizing: border-box; }
   .who { padding: 2px; }
   .who .badge { display: none; }
   .who form { display: none; }
