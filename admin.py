@@ -800,6 +800,10 @@ def rules():
             proposed[key] = raw
         except ValueError:
             errors.append(f"{settings.FIELDS[key].label} must be a number of hours.")
+    if not events and not errors:
+        # GH #55: an empty list is stored as "not set", which falls back to opened and resolved.
+        errors.append("Tick at least one alert event. With none ticked, alerts would still go to "
+                      "opened and resolved.")
     if errors:
         return channels(errors=errors)
     with db.get_conn() as conn:
