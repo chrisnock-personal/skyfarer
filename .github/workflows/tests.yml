@@ -31,7 +31,8 @@ jobs:
   browser:
     # GH #51: the Settings pages and the viewer view in a real browser.
     name: browser (Settings and viewer)
-    runs-on: ubuntu-latest
+    # Playwright 1.56 cannot install Chromium on newer Ubuntu releases.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:16-alpine
