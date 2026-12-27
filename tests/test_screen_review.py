@@ -14,7 +14,12 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+from flask import g  # noqa: E402
+
 import dashboard  # noqa: E402
+
+ADMIN = {"id": 1, "email": "admin@example.test", "name": "Sample Admin",
+         "role": "admin", "kind": "user"}
 
 NOW = datetime(2026, 12, 27, 12, tzinfo=timezone.utc)
 
@@ -28,8 +33,9 @@ PROVIDERS_ON = [{"name": "DigitalOcean", "label": "DigitalOcean", "tone": "good"
 PROVIDERS_OFF = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"]
 
 
-def _render(providers, providers_off, incidents=()):
+def _render(providers, providers_off, incidents=(), user=None):
     """Run the Overview view with every database read replaced by sample data."""
+    dashboard.app.secret_key = "test-only"
     patches = [
         mock.patch.object(dashboard, "fetch_summary", return_value=dict(SUMMARY)),
         mock.patch.object(dashboard, "fetch_providers",
@@ -47,6 +53,7 @@ def _render(providers, providers_off, incidents=()):
         p.start()
     try:
         with dashboard.app.test_request_context("/"):
+            g.user = user          # the header shows the account and Settings only when signed in
             return dashboard.index()
     finally:
         for p in patches:
@@ -105,7 +112,7 @@ class OverviewLayout(unittest.TestCase):
         except Exception as exc:  # pragma: no cover
             cls._pw.stop()
             raise unittest.SkipTest(f"chromium not available: {exc}")
-        cls.html = _render(PROVIDERS_ON, PROVIDERS_OFF)
+        cls.html = _render(PROVIDERS_ON, PROVIDERS_OFF, user=ADMIN)
         cls.css = os.path.join(ROOT, "static", "skyfarer.css")
         cls.shots = os.environ.get("SKYFARER_SHOTS")
         cls.tmp = tempfile.mkdtemp(prefix="skyfarer-layout-")
@@ -145,15 +152,29 @@ class OverviewLayout(unittest.TestCase):
             page.screenshot(path=os.path.join(self.shots, "overview-390.png"), full_page=True)
         page.close()
 
-    def test_desktop_search_beside_nav(self):
-        page = self._open(1100)
-        m = _layout_checks(page, 1100)
-        self.assertEqual(m["overflow"], 0, "no sideways scrolling on desktop")
-        self.assertLess(abs(m["searchY"] - m["navY"]), 12,
-                        "search sits on the same row as the nav")
-        if self.shots:
-            page.screenshot(path=os.path.join(self.shots, "overview-1100.png"), full_page=True)
-        page.close()
+    def test_desktop_search_beside_nav_signed_in(self):
+        for width in (900, 1100):
+            with self.subTest(width=width):
+                page = self._open(width)
+                m = page.evaluate("""() => {
+                    const r = (s) => document.querySelector(s).getBoundingClientRect();
+                    return {overflow: document.documentElement.scrollWidth - window.innerWidth,
+                            headerH: r('header.top').height,
+                            navY: r('nav.sections a').y,
+                            searchY: r('.search').y,
+                            settingsShown: !!document.querySelector('nav.sections a[href*="providers"]'),
+                            // Every nav link must be clear of the search box (no link hidden under it).
+                            overlap: [...document.querySelectorAll('nav.sections a')].some(a => {
+                                const l = a.getBoundingClientRect(), q = document.querySelector('.search').getBoundingClientRect();
+                                return l.right > q.left && l.left < q.right && l.bottom > q.top && l.top < q.bottom; })};
+                }""")
+                self.assertEqual(m["overflow"], 0, "no sideways scrolling")
+                self.assertTrue(m["settingsShown"], "signed-in admin sees the Settings link")
+                self.assertLess(m["headerH"], 140, "header is at most two rows (nav, then search and account)")
+                self.assertFalse(m["overlap"], "no nav link is hidden under the search box")
+                if self.shots:
+                    page.screenshot(path=os.path.join(self.shots, f"overview-{width}.png"), full_page=True)
+                page.close()
 
 
 if __name__ == "__main__":
