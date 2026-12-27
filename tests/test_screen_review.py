@@ -177,5 +177,121 @@ class OverviewLayout(unittest.TestCase):
                 page.close()
 
 
+    def test_phone_header_is_one_row_with_menu_and_search_icon(self):
+        page = self._open(390)
+        m = page.evaluate("""() => {
+            const vis = (sel) => { const el = document.querySelector(sel);
+                return !!el && getComputedStyle(el).display !== 'none'; };
+            const h = document.querySelector('header.top').getBoundingClientRect().height;
+            return {height: h, navShown: vis('nav.sections'), menu: vis('.menu-btn'),
+                    search: vis('.search-btn'), searchForm: vis('.tools .search'),
+                    overflow: document.documentElement.scrollWidth - window.innerWidth};
+        }""")
+        self.assertLess(m["height"], 80, "header stays on one row when the menu is closed")
+        self.assertFalse(m["navShown"], "the links are behind Menu on a phone")
+        self.assertTrue(m["menu"] and m["search"], "Menu and the search icon are shown")
+        self.assertFalse(m["searchForm"], "the search box waits behind the icon")
+        self.assertEqual(m["overflow"], 0)
+        page.click(".menu-btn")
+        self.assertTrue(page.is_visible("nav.sections a"), "Menu shows the section links")
+        page.click(".search-btn")
+        self.assertTrue(page.is_visible(".tools .search input"), "the search icon opens the search box")
+        if self.shots:
+            page.screenshot(path=os.path.join(self.shots, "header-390.png"))
+        page.close()
+
+    def test_desktop_header_is_unchanged_by_the_phone_menu(self):
+        page = self._open(1100)
+        shown = page.evaluate("""() => ({nav: getComputedStyle(document.querySelector('nav.sections')).display,
+            menu: getComputedStyle(document.querySelector('.menu-btn')).display,
+            search: getComputedStyle(document.querySelector('.search-btn')).display})""")
+        self.assertNotEqual(shown["nav"], "none")
+        self.assertEqual(shown["menu"], "none")
+        self.assertEqual(page.locator(".nav-signout").evaluate("el => getComputedStyle(el).display"), "none",
+                         "only the account block has Sign out on a desktop")
+        self.assertEqual(shown["search"], "none")
+        page.close()
+
+
+class PhoneHeaderSignedIn(unittest.TestCase):
+    """Signed in on a phone, the header's Menu and search icon must be tappable
+    and the nav must open (the account block must not cover them)."""
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:  # pragma: no cover
+            raise unittest.SkipTest("playwright not installed")
+        cls._pw = sync_playwright().start()
+        try:
+            cls.browser = cls._pw.chromium.launch()
+        except Exception as exc:  # pragma: no cover
+            cls._pw.stop()
+            raise unittest.SkipTest(f"chromium not available: {exc}")
+        cls.html = _render(PROVIDERS_ON, PROVIDERS_OFF, user=ADMIN)
+        cls.tmp = tempfile.mkdtemp(prefix="skyfarer-header-")
+        with open(os.path.join(ROOT, "static", "skyfarer.css"), "rb") as src, \
+                open(os.path.join(cls.tmp, "skyfarer.css"), "wb") as dst:
+            dst.write(src.read())
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls._pw.stop()
+        for name in os.listdir(cls.tmp):
+            os.remove(os.path.join(cls.tmp, name))
+        os.rmdir(cls.tmp)
+
+    def _page(self, width, html=None):
+        page = self.browser.new_page(viewport={"width": width, "height": 800})
+        page.route("https://fonts.googleapis.com/**", lambda r: r.abort())
+        path = os.path.join(self.tmp, f"page-{width}.html")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write((html or self.html).replace('href="/static/skyfarer.css"', 'href="skyfarer.css"'))
+        page.goto(f"file://{path}")
+        return page
+
+    def test_menu_and_search_tap_at_phone_widths(self):
+        for width in (360, 390):
+            with self.subTest(width=width):
+                page = self._page(width)
+                page.click(".menu-btn", timeout=3000)          # fails if something covers it
+                self.assertTrue(page.is_visible("nav.sections a"), "Menu opens the links")
+                page.click(".menu-btn", timeout=3000)          # close again
+                page.click(".search-btn", timeout=3000)
+                self.assertTrue(page.is_visible(".tools .search input"), "the icon opens search")
+                right = page.evaluate("() => document.querySelector('.tools .search').getBoundingClientRect().right")
+                self.assertLessEqual(right, width, "open search box stays on screen")
+                if self.shots_dir():
+                    page.screenshot(path=os.path.join(self.shots_dir(), f"header-signed-in-{width}.png"))
+                page.close()
+
+    def test_search_icon_hidden_where_there_is_no_search_box(self):
+        """Pages built on base.html with no search block (History, Settings) get no icon;
+        a page that provides a search form still gets one."""
+        from flask import g, render_template_string
+        dashboard.app.secret_key = "test-only"
+        cases = {
+            "no search block": '{% extends "base.html" %}',
+            "with search block": '{% extends "base.html" %}{% block search %}'
+                                 '<form class="search" method="get" action="/"><input name="q"></form>'
+                                 '{% endblock %}',
+        }
+        for name, template in cases.items():
+            with self.subTest(page=name):
+                with dashboard.app.test_request_context("/"):
+                    g.user = ADMIN
+                    html = render_template_string(template)
+                page = self._page(390, html=html)
+                has_icon = page.locator(".search-btn").count() > 0
+                page.close()
+                self.assertEqual(has_icon, name == "with search block")
+
+    @staticmethod
+    def shots_dir():
+        return os.environ.get("SKYFARER_SHOTS")
+
+
 if __name__ == "__main__":
     unittest.main()
