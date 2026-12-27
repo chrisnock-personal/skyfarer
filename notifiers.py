@@ -969,6 +969,16 @@ def webhook_errors(hook: Webhook) -> list[str]:
     errors = []
     if urlsplit(hook.url).scheme not in ("http", "https") or not urlsplit(hook.url).netloc:
         errors.append("The URL must start with http:// or https://")
+    else:
+        try:
+            port = urlsplit(hook.url).port
+        except ValueError:
+            errors.append("The URL's port must be a number from 1 to 65535")
+        else:
+            if not urlsplit(hook.url).hostname:
+                errors.append("The URL must name a host")
+            elif port is not None and not 1 <= port <= 65535:
+                errors.append("The URL's port must be a number from 1 to 65535")
     if hook.method not in ("POST", "PUT", "PATCH"):
         errors.append(f"The method must be POST, PUT or PATCH, not {hook.method!r}")
     unknown = [e for e in hook.events if e not in EVENTS]
@@ -1019,6 +1029,22 @@ def send_webhook(row: dict) -> None:
 def _snmp_target(target: str) -> tuple[str, int]:
     host, _, port = target.partition(":")
     return host, int(port or 162)
+
+
+_DOTTED_OID = re.compile(r"^\d+(\.\d+)+$")
+
+
+def snmp_target_problem(target: str) -> Optional[str]:
+    """Why an SNMP receiver can never receive a trap, or None (GH #58)."""
+    try:
+        host, port = _snmp_target(target)
+    except ValueError:
+        return f"An SNMP receiver has a bad port: {target!r}"
+    if not host or any(ch.isspace() or ch in "/[]" for ch in host):
+        return f"An SNMP receiver needs a host name or address: {target!r}"
+    if not 1 <= port <= 65535:
+        return f"An SNMP receiver port must be from 1 to 65535: {target!r}"
+    return None
 
 
 def snmp_varbinds(row: dict) -> list[tuple[str, object]]:
@@ -1218,10 +1244,12 @@ def config_errors() -> list[str]:
     if SNMP_TRAP_TARGETS and not SNMP_COMMUNITY:
         errors.append("SNMP traps need a community")
     for target in SNMP_TRAP_TARGETS:
-        try:
-            _snmp_target(target)
-        except ValueError:
-            errors.append(f"An SNMP receiver has a bad port: {target!r}")
+        problem = snmp_target_problem(target)
+        if problem:
+            errors.append(problem)
+    if not _DOTTED_OID.match(SNMP_BASE_OID):
+        errors.append(f"The SNMP base OID must be dotted numbers, such as 1.3.6.1.3.77701, "
+                      f"not {SNMP_BASE_OID!r}")
     unknown = [e for e in NOTIFY_EVENTS if e not in EVENTS]
     if unknown:
         errors.append(f"Alert events must be from {', '.join(EVENTS)}, not {', '.join(unknown)}")
