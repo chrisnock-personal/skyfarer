@@ -40,12 +40,20 @@
     {% if current_user and current_user.role == 'admin' %}
     <a href="{{ url_for('admin.providers') }}" {% if request.blueprint == 'admin' and request.endpoint not in ('admin.login', 'admin.setup', 'admin.welcome') %}class="current" aria-current="page"{% endif %}>Settings</a>
     {% endif %}
+    {% if current_user %}
+    <form class="nav-signout" method="post" action="{{ url_for('admin.logout') }}">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <button type="submit" class="link-btn">Sign out</button>
+    </form>
+    {% endif %}
   </nav>
   <div class="tools">
+    {% if self.search().strip() %}
     <input type="checkbox" id="search-toggle" class="nav-toggle">
     <label for="search-toggle" class="search-btn" aria-label="Search">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
     </label>
+    {% endif %}
     {% block search %}{% endblock %}
     {{ theme_button() }}
     {% if current_user %}
