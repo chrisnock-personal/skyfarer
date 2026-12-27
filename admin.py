@@ -611,12 +611,6 @@ def sso():
                            secrets=secrets, unreadable=unreadable)
 
 
-def target_text(value: float) -> str:
-    """Keep up to four decimals (GH #57: 99.999 must not become 100.00), at least two."""
-    whole, _, frac = f"{value:.4f}".rstrip("0").partition(".")
-    return f"{whole}.{frac.ljust(2, '0')}"
-
-
 # ─── Settings: SLA targets ──────────────────────────────────────────────────
 
 @bp.route("/settings/sla", methods=["GET", "POST"])
@@ -642,11 +636,11 @@ def sla():
                 if not 0 <= value <= 100:
                     errors.append(f"{p.label}: the target must be between 0 and 100%.")
                     continue
-                if abs(round(value, 4) - value) > 1e-9:
+                if history.target_refused(value):
                     errors.append(f"{p.label}: use at most four decimal places, such as 99.999.")
                     continue
                 if abs(value - history.target_value(values, p.name)) >= 1e-9:
-                    proposed[key] = target_text(value)
+                    proposed[key] = history.target_text(value)
             if errors:
                 conn.rollback()
             else:
@@ -660,6 +654,7 @@ def sla():
                       "value": (submitted.get(key, "") if submitted is not None
                                 else values.get(key, "")),
                       "effective": history.target_value(values, p.name),
+                      "placeholder": history.target_text(history.target_value(values, p.name)),
                       "custom": key in values})
     return render_template("settings_sla.html", cards=cards, errors=errors,
                            default=history.DEFAULT_TARGET)

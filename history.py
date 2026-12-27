@@ -48,6 +48,22 @@ def pct(value: float) -> str:
     return "100%" if abs(value - 100) < 0.005 else f"{value:.2f}%"
 
 
+def target_text(value: float) -> str:
+    """A target as stored: up to four decimals (GH #57: 99.999 must not become 100.00), at least two."""
+    whole, _, frac = f"{value:.4f}".rstrip("0").partition(".")
+    return f"{whole}.{frac.ljust(2, '0')}"
+
+
+def target_pct(value: float) -> str:
+    """A target as shown on the History page, with the decimals it was entered with."""
+    return "100%" if value == 100 else f"{target_text(value)}%"
+
+
+def target_refused(value: float) -> bool:
+    """More decimal places than the four a target keeps."""
+    return abs(round(value, 4) - value) > 1e-9
+
+
 def minutes_label(minutes: float) -> str:
     if minutes < 1:
         return "<1m"
@@ -245,7 +261,7 @@ def build(rows: list[dict], start: datetime, end: datetime, targets: dict, *,
             "incidents": n_incidents, "maintenance": n_maintenance,
             "downtime": downtime, "downtime_label": minutes_label(downtime),
             "availability": availability, "availability_label": pct(availability),
-            "target": target, "target_label": pct(target), "status": status, "tone": tone,
+            "target": target, "target_label": target_pct(target), "status": status, "tone": tone,
         })
     summaries.sort(key=lambda s: s["provider"])
 
@@ -265,7 +281,7 @@ def build(rows: list[dict], start: datetime, end: datetime, targets: dict, *,
         "incident_count": len(faults), "maintenance_count": len(items) - len(faults),
         "downtime": total_downtime, "downtime_label": minutes_label(total_downtime),
         "availability": availability, "availability_label": pct(availability),
-        "target": target, "target_label": pct(target),
+        "target": target, "target_label": target_pct(target),
         "budget": budget, "budget_label": minutes_label(budget),
         "used": used, "used_label": f"{used:.0f}%",
         "longest": longest,

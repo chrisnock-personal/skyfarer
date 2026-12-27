@@ -357,7 +357,10 @@ def _clean_settings(data: dict) -> tuple[dict, list[str]]:
             except (TypeError, ValueError):
                 errors.append(f"{settings.label(key)} must be a percentage between 0 and 100.")
             else:
-                proposed[key] = f"{number:.2f}"
+                if history.target_refused(number):
+                    errors.append(f"{settings.label(key)} uses at most four decimal places, such as 99.999.")
+                else:
+                    proposed[key] = history.target_text(number)
             continue
         f = settings.FIELDS.get(key)
         if not f:
