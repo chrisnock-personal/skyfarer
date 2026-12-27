@@ -809,6 +809,10 @@ def rules():
             proposed[key] = raw
         except ValueError:
             errors.append(f"{settings.FIELDS[key].label} must be a number of hours.")
+    if not events and not errors:
+        # GH #55: an empty list is stored as "not set", which falls back to opened and resolved.
+        errors.append("Tick at least one alert event. With none ticked, alerts would still go to "
+                      "opened and resolved.")
     if errors:
         return channels(errors=errors)
     with db.get_conn() as conn:
@@ -845,6 +849,12 @@ def channel_save(cid: str):
                 proposed[f.key] = value
         else:
             proposed[f.key] = form.get(f.key, "").strip()
+    # GH #56: an emptied list whose default is not empty would silently come back as the default.
+    emptied = [f"{c.name} {f.label}" for f in c.fields if f.kind == "list" and f.default and not proposed.get(f.key)]
+    if emptied:
+        return channels(submitted={cid: form}, open_id=cid,
+                        errors=[f"{label} cannot be empty. Enter at least one, or leave the field as it is."
+                                for label in emptied])
     with db.get_conn() as conn:
         values = settings.load(conn)
         changes = _changes(values, proposed)
