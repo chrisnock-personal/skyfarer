@@ -237,6 +237,16 @@ CHANNELS = (
         Field("TEAMS_WEBHOOK_URL", "Workflow URL", "secret",
               help="The URL carries its own key, so it is stored like a password."),
     )),
+    Channel("email", "Email", "alerts", (
+        Field("EMAIL_SMTP_HOST", "SMTP host", help="Such as smtp.example.com."),
+        Field("EMAIL_SMTP_SECURITY", "Port and security", "select", default="587-starttls",
+              options=(("587-starttls", "587 · STARTTLS"), ("465-tls", "465 · TLS"),
+                       ("2525-starttls", "2525 · STARTTLS"), ("25-starttls", "25 · STARTTLS"))),
+        Field("EMAIL_FROM", "Sender", help="From address. Also the user name when there is a password."),
+        Field("EMAIL_TO", "Recipients", "list", help="Email addresses, separated by commas."),
+        Field("EMAIL_SMTP_PASSWORD", "Password", "secret",
+              help="Leave empty if your server needs no login."),
+    )),
     Channel("snmp", "SNMP traps", "alerts", (
         Field("SNMP_TRAP_TARGETS", "Receivers", "list", help="host or host:port, comma-separated."),
         Field("SNMP_COMMUNITY", "Community", "secret"),
@@ -608,6 +618,7 @@ SECRET_DESTINATIONS = {
     "FRESHDESK_API_KEY": "FRESHDESK_DOMAIN",
     "FRESHSERVICE_API_KEY": "FRESHSERVICE_DOMAIN",
     "SNMP_COMMUNITY": "SNMP_TRAP_TARGETS",
+    "EMAIL_SMTP_PASSWORD": "EMAIL_SMTP_HOST",
     "OIDC_CLIENT_SECRET": "OIDC_ISSUER",
 }
 
@@ -694,7 +705,7 @@ def import_summary(found: dict[str, str], webhook: bool) -> str:
     keys = sum(1 for p in PROVIDERS if p.discovers and found.get(p.api_key_key))
     channels = [c.name for c in CHANNELS if any(found.get(f.key) for f in c.fields
                                                  if f.kind == "secret" or f.key.endswith(
-                                                     ("_SUBDOMAIN", "_INSTANCE", "_SITE", "_DOMAIN", "_TARGETS")))]
+                                                     ("_SUBDOMAIN", "_INSTANCE", "_SITE", "_DOMAIN", "_TARGETS", "_SMTP_HOST")))]
     if webhook:
         channels.append("a webhook")
     if not providers and not channels and not keys:

@@ -3,7 +3,7 @@ notifiers.py
 ~~~~~~~~~~~~
 Sends incident notices to Zendesk, ServiceNow, Jira Service Management,
 Freshdesk, Freshservice, Pushover, PagerDuty, Microsoft
-Teams, SNMP trap receivers and any number of outbound webhooks.
+Teams, email, SNMP trap receivers and any number of outbound webhooks.
 
 Notices go through the `notifications` table, one row per channel. A poll cycle
 adds rows in the same transaction that records the incident, and they are sent
@@ -22,8 +22,12 @@ import logging
 import math
 import re
 import os
+import smtplib
+import ssl
 from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass, field as dc_field
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 from typing import Callable, Optional
 from urllib.parse import urlsplit
 
@@ -120,6 +124,7 @@ def configure(webhooks: Optional[list[Webhook]] = None) -> None:
     global PUSHOVER_API_URL, PUSHOVER_TOKEN, PUSHOVER_USER, PUSHOVER_PRIORITY
     global PAGERDUTY_EVENTS_URL, PAGERDUTY_ROUTING_KEY, PAGERDUTY_SEVERITY, TEAMS_WEBHOOK_URL
     global SNMP_TRAP_TARGETS, SNMP_COMMUNITY, SNMP_BASE_OID, WEBHOOKS
+    global EMAIL_SMTP_HOST, EMAIL_SMTP_SECURITY, EMAIL_SMTP_PASSWORD, EMAIL_FROM, EMAIL_TO
     global JSM_URL, JSM_EMAIL, JSM_API_TOKEN, JSM_PROJECT, JSM_REQUEST_TYPE, JSM_RESOLVE
     global JSM_TRANSITION, JSM_EXTRA_FIELDS_RAW
     global FRESHDESK_URL, FRESHDESK_API_KEY, FRESHDESK_REQUESTER, FRESHDESK_PRIORITY
@@ -196,6 +201,12 @@ def configure(webhooks: Optional[list[Webhook]] = None) -> None:
     PAGERDUTY_SEVERITY = os.getenv("PAGERDUTY_SEVERITY", "error")
 
     TEAMS_WEBHOOK_URL = os.getenv("TEAMS_WEBHOOK_URL", "")
+
+    EMAIL_SMTP_HOST = os.getenv("EMAIL_SMTP_HOST", "").strip()
+    EMAIL_SMTP_SECURITY = os.getenv("EMAIL_SMTP_SECURITY", "") or "587-starttls"
+    EMAIL_SMTP_PASSWORD = os.getenv("EMAIL_SMTP_PASSWORD", "")
+    EMAIL_FROM = os.getenv("EMAIL_FROM", "").strip()
+    EMAIL_TO = _env_list("EMAIL_TO")
 
     SNMP_TRAP_TARGETS = _env_list("SNMP_TRAP_TARGETS")
     SNMP_COMMUNITY = os.getenv("SNMP_COMMUNITY", "")
@@ -906,6 +917,112 @@ def send_teams(row: dict) -> None:
     _check(_request("POST", TEAMS_WEBHOOK_URL, json=teams_card(row)))
 
 
+# ─── Email ──────────────────────────────────────────────────────────────────
+
+# No unencrypted choice: the password and the notices only travel over TLS.
+EMAIL_SECURITY = {
+    "587-starttls": (587, False),
+    "465-tls": (465, True),
+    "2525-starttls": (2525, False),
+    "25-starttls": (25, False),
+}
+_EMAIL_ADDRESS = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$")
+_SMTP_HOST = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$")
+
+
+def _header_text(value: str) -> str:
+    """Feed text as one header line: a title must not be able to add headers."""
+    return " ".join("".join(c if c.isprintable() else " " for c in value).split())[:200]
+
+
+def email_message(row: dict) -> EmailMessage:
+    n = row["payload"]
+    heading = {"opened": "Cloud incident opened", "updated": "Cloud incident updated",
+               "resolved": "Cloud incident resolved"}[row["event"]]
+    domain = EMAIL_FROM.rpartition("@")[2] or "skyfarer.invalid"
+    message = EmailMessage()
+    message["Subject"] = _header_text(f"{heading}: {_subject(row)}")
+    message["From"] = EMAIL_FROM
+    message["To"] = ", ".join(EMAIL_TO)
+    message["Date"] = formatdate(usegmt=True)
+    # The same notice keeps its ID, so a mail system can spot a repeat after a
+    # send whose answer was lost.
+    if row.get("id"):
+        seed = f"{row['id']}|{row['incident_id']}|{row['event']}|{n.get('noticed', '')}"
+        message["Message-ID"] = f"<{hashlib.sha256(seed.encode()).hexdigest()[:32]}@{domain}>"
+    else:
+        message["Message-ID"] = make_msgid(domain=domain)
+    message["Auto-Submitted"] = "auto-generated"
+    resources = (f"Your resources: {n['resources_affected']}\n"
+                 if "resources_affected" in n else "")
+    message.set_content(
+        f"{heading}\n\n{n['title']}\n\n"
+        f"Provider: {n['provider']}\nRegion: {n['region']}\nPublished: {n['published']}\n"
+        f"{resources}\n{n['summary'][:5000]}\n\nStatus page: {n['link']}\n")
+    return message
+
+
+def _smtp_refusal(code: int, what: str) -> Exception:
+    """4xx means try again later, 5xx means never. Only the code is kept: the
+    server's own words can quote addresses or the login."""
+    message = f"{what} (SMTP {code})"
+    return RetryLater(message) if 400 <= code < 500 else PermanentFailure(message)
+
+
+def send_email(row: dict) -> list[str]:
+    """Send one notice to every recipient. Returns the addresses the server
+    refused while accepting others: sending again would repeat it to those."""
+    port, implicit_tls = EMAIL_SECURITY.get(EMAIL_SMTP_SECURITY, (None, False))
+    if port is None:
+        raise PermanentFailure("unknown port and security setting")
+    message = email_message(row)
+    smtp = None
+    try:
+        context = ssl.create_default_context()  # checks the certificate and name
+        if implicit_tls:
+            smtp = smtplib.SMTP_SSL(EMAIL_SMTP_HOST, port, timeout=30, context=context)
+        else:
+            smtp = smtplib.SMTP(EMAIL_SMTP_HOST, port, timeout=30)
+            smtp.starttls(context=context)  # raises rather than go on in clear
+        if EMAIL_SMTP_PASSWORD:
+            smtp.login(EMAIL_FROM, EMAIL_SMTP_PASSWORD)
+        refused = smtp.send_message(message, from_addr=EMAIL_FROM, to_addrs=EMAIL_TO)
+    except smtplib.SMTPAuthenticationError as exc:
+        raise _smtp_refusal(exc.smtp_code, "the server refused the login") from None
+    except smtplib.SMTPRecipientsRefused as exc:
+        codes = [code for code, _ in exc.recipients.values()]
+        temporary = [code for code in codes if 400 <= code < 500]
+        raise _smtp_refusal((temporary or codes)[0], "every recipient was refused") from None
+    except smtplib.SMTPSenderRefused as exc:
+        raise _smtp_refusal(exc.smtp_code, "the server refused the sender") from None
+    except smtplib.SMTPResponseException as exc:
+        raise _smtp_refusal(exc.smtp_code, "the server refused the message") from None
+    except smtplib.SMTPNotSupportedError:
+        raise PermanentFailure("the server does not offer the encryption or login "
+                               "asked for") from None
+    except ssl.SSLCertVerificationError:
+        raise RetryLater("the server's certificate could not be verified") from None
+    except smtplib.SMTPServerDisconnected:
+        raise RetryLater("the server closed the connection") from None
+    except smtplib.SMTPException:
+        raise PermanentFailure("the server offers no login method this can use") from None
+    except UnicodeError:
+        raise PermanentFailure("the password or an address has characters SMTP "
+                               "can't carry") from None
+    except OSError as exc:
+        raise RetryLater(f"could not reach the server: {type(exc).__name__}") from None
+    else:
+        if refused:
+            log.warning("email: %d of %d recipients were refused", len(refused), len(EMAIL_TO))
+        return list(refused)
+    finally:
+        if smtp is not None:
+            try:
+                smtp.quit()  # the message is already accepted: a bad goodbye is no failure
+            except (OSError, smtplib.SMTPException):
+                smtp.close()
+
+
 # ─── Webhook ────────────────────────────────────────────────────────────────
 
 WEBHOOK_FIELDS = ("event", "incident_id", "provider", "region", "title", "summary",
@@ -1106,6 +1223,7 @@ SENDERS: dict[str, Callable[[dict], object]] = {
     "pagerduty": send_pagerduty,
     "teams": send_teams,
     "snmp": send_snmp,
+    "email": send_email,
 }
 
 # Ticketing systems keep a record of every incident, old ones and maintenance
@@ -1118,6 +1236,7 @@ CHANNEL_EVENTS = {
     "pagerduty": ("opened", "resolved"),
     "teams": EVENTS,
     "snmp": EVENTS,
+    "email": EVENTS,
 }
 
 
@@ -1147,6 +1266,8 @@ def enabled_channels() -> list[str]:
         channels.append("teams")
     if SNMP_TRAP_TARGETS:
         channels.append("snmp")
+    if EMAIL_SMTP_HOST and EMAIL_FROM and EMAIL_TO:
+        channels.append("email")
     channels += [h.channel for h in WEBHOOKS if h.url]
     return channels
 
@@ -1251,6 +1372,18 @@ def config_errors() -> list[str]:
     if not _DOTTED_OID.match(SNMP_BASE_OID):
         errors.append(f"The SNMP base OID must be dotted numbers, such as 1.3.6.1.3.77701, "
                       f"not {SNMP_BASE_OID!r}")
+    email = (EMAIL_SMTP_HOST, EMAIL_FROM, EMAIL_TO)
+    if (any(email) or EMAIL_SMTP_PASSWORD) and not all(email):
+        errors.append("Email needs an SMTP host, a sender address and at least one recipient")
+    if EMAIL_SMTP_HOST and not _SMTP_HOST.match(EMAIL_SMTP_HOST):
+        errors.append("The SMTP host must be a name like smtp.example.com, without a port or slashes")
+    if EMAIL_SMTP_SECURITY not in EMAIL_SECURITY:
+        errors.append(f"Email port and security must be one of {', '.join(EMAIL_SECURITY)}")
+    if EMAIL_FROM and not _EMAIL_ADDRESS.match(EMAIL_FROM):
+        errors.append(f"The sender must be one email address, not {EMAIL_FROM!r}")
+    for address in EMAIL_TO:
+        if not _EMAIL_ADDRESS.match(address):
+            errors.append(f"Each recipient must be an email address, not {address!r}")
     unknown = [e for e in NOTIFY_EVENTS if e not in EVENTS]
     if unknown:
         errors.append(f"Alert events must be from {', '.join(EVENTS)}, not {', '.join(unknown)}")

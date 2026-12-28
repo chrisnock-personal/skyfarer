@@ -11,7 +11,7 @@
 pages of AWS, Azure, Google Cloud, OVHcloud, DigitalOcean, Hetzner, Linode,
 Cloudflare, Scaleway, GitHub, Atlassian, Discord, Render and Netlify for
 incidents and maintenance in the regions or components you care about. It raises Zendesk, ServiceNow, Jira Service Management, Freshdesk or
-Freshservice tickets and sends Pushover, PagerDuty, Microsoft Teams, SNMP trap and webhook
+Freshservice tickets and sends Pushover, PagerDuty, Microsoft Teams, email, SNMP trap and webhook
 notifications, keeps the tickets up to date as the provider posts, then
 follows up when the provider marks the incident clear. With an optional
 read-only key on DigitalOcean, Hetzner or Linode, it also discovers which
@@ -230,7 +230,7 @@ apply). Everything else is managed here:
   way as channel keys.
 - **Channels.** The alert rules (which events, how old is too old, how long to
   retry, maintenance), then Zendesk, ServiceNow, Jira Service Management,
-  Freshdesk, Freshservice, Pushover, PagerDuty, Teams and SNMP, each with its
+  Freshdesk, Freshservice, Pushover, PagerDuty, Teams, email and SNMP, each with its
   own switch, editor and test button. A test uses the saved settings: a
   ServiceNow, Jira, Freshdesk or Freshservice test creates a ticket and resolves
   it, a Zendesk test opens a ticket and sets it to pending.
@@ -261,7 +261,7 @@ Settings are checked when they're saved: a template with an unknown field,
 extra fields that aren't JSON, or a channel left half set up is refused with a
 message, and nothing is saved.
 
-**Secrets.** Keys, passwords, tokens, Teams' workflow URL and webhook headers
+**Secrets.** Keys, passwords (the SMTP one too), tokens, Teams' workflow URL and webhook headers
 are encrypted in the database with a key derived from `SKYFARER_SECRET_KEY`.
 Once saved they can't be read back through the dashboard: it shows when and by
 whom each was set, and offers to replace or remove it. Keep the secret key with
@@ -386,7 +386,7 @@ The delivery queue: one row per notice per channel. See
 | Column | Type | Notes |
 |--------|------|-------|
 | incident_id | integer | FK to `incidents.id` |
-| channel | text | `zendesk`, `servicenow`, `jsm`, `freshdesk`, `freshservice`, `pushover`, `pagerduty`, `teams` or `snmp`; each outbound webhook is `webhook-<id>` |
+| channel | text | `zendesk`, `servicenow`, `jsm`, `freshdesk`, `freshservice`, `pushover`, `pagerduty`, `teams`, `email` or `snmp`; each outbound webhook is `webhook-<id>` |
 | event | text | `opened`, `updated` or `resolved` |
 | payload | jsonb | the notice's content |
 | status | text | `pending`, `sent` or `failed` |
@@ -507,7 +507,7 @@ that name no watched region are logged, as are entries with no parseable date.
 
 ## Notifications
 
-Nine channels plus any number of webhooks, each set up under Settings >
+Ten channels plus any number of webhooks, each set up under Settings >
 Channels (or in `.env` before the first start). Any can run alone. Zendesk,
 ServiceNow, Jira Service Management, Freshdesk and Freshservice are the
 ticketing channels; the rest alert people and systems. The
@@ -523,6 +523,7 @@ settings column gives each setting's name in `.env` and in the database.
 | Pushover | A push message per event, with a link to the status page | `PUSHOVER_TOKEN`, `PUSHOVER_USER`, `PUSHOVER_PRIORITY` |
 | PagerDuty | An Events API v2 alert, resolved automatically when the incident ends | `PAGERDUTY_ROUTING_KEY`, `PAGERDUTY_SEVERITY` |
 | Microsoft Teams | An Adaptive Card, posted to a Workflows webhook | `TEAMS_WEBHOOK_URL` |
+| Email | One message per event to every recipient, over STARTTLS or TLS with the certificate checked. The sender is also the login name | `EMAIL_SMTP_HOST`, `EMAIL_SMTP_SECURITY`, `EMAIL_FROM`, `EMAIL_TO`, `EMAIL_SMTP_PASSWORD` |
 | SNMP traps | A v2c trap to each receiver, defined in `SKYFARER-MIB.txt` | `SNMP_TRAP_TARGETS`, `SNMP_COMMUNITY`, `SNMP_BASE_OID` |
 | Webhooks | A request to any URL, with a JSON document or a body of your own | One per webhook, under Settings; `WEBHOOK_*` in `.env` describes the first |
 
@@ -546,6 +547,8 @@ Notices for one incident on one channel stay in order.
 | HTTP 429 | The same, except Pushover, whose rules say not to retry a 4xx |
 | HTTP 401, 403 from a ticketing channel | The same, so tickets survive an expired token or password |
 | Other HTTP 4xx | Marked failed, not retried |
+| Email: no connection, bad certificate, SMTP 4xx | Retried the same way. A lost reply can mean the same email arrives twice (same Message-ID) |
+| Email: SMTP 5xx, such as a refused login | Marked failed, not retried. If only some recipients are refused, the rest get it and it is not sent again |
 
 **ServiceNow.** Records are created through the Table API (`/api/now/table/incident`
 by default, `SERVICENOW_TABLE` to change it) as an integration user with

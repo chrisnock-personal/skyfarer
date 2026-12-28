@@ -72,7 +72,7 @@ CHANNEL_LABELS = {
     "zendesk": "Zendesk", "servicenow": "ServiceNow", "jsm": "Jira Service Management",
     "freshdesk": "Freshdesk", "freshservice": "Freshservice",
     "pushover": "Pushover", "pagerduty": "PagerDuty",
-    "teams": "Microsoft Teams", "snmp": "SNMP traps", "webhook": "Webhook",
+    "teams": "Microsoft Teams", "snmp": "SNMP traps", "email": "Email", "webhook": "Webhook",
 }
 
 
