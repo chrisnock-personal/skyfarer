@@ -175,12 +175,12 @@
       <input class="input" id="cat-q" type="search" placeholder="Search by name, e.g. Docker" autocomplete="off">
     </div>
     <div class="cat-tags" role="group" aria-label="Tags">
-      <button type="button" class="chip on" data-tag="">All</button>
-      {% for tag in catalogue_tags %}<button type="button" class="chip" data-tag="{{ tag }}">{{ tag }}</button>{% endfor %}
+      <button type="button" class="chip on" data-tag="" aria-pressed="true">All</button>
+      {% for tag in catalogue_tags %}<button type="button" class="chip" data-tag="{{ tag }}" aria-pressed="false">{{ tag }}</button>{% endfor %}
     </div>
     <ul class="cat-list" aria-label="Catalogue">
       {% for item in catalogue %}
-      <li class="cat-row" data-name="{{ item.name|lower }}" data-tags="{{ item.tags|join(',') }}">
+      <li class="cat-row" data-name="{{ item.name|lower }}" data-cat-tags="{{ item.tags|join(',') }}">
         <div class="cat-main">
           <strong>{{ item.name }}</strong>
           <div class="region">{{ item.host }}</div>
@@ -233,7 +233,7 @@
     var shown = 0;
     rows.forEach(function (row) {
       var okName = !q || row.dataset.name.indexOf(q) !== -1;
-      var okTag = !tag || row.dataset.tags.split(",").indexOf(tag) !== -1;
+      var okTag = !tag || row.dataset.catTags.split(",").indexOf(tag) !== -1;
       row.hidden = !(okName && okTag);
       if (!row.hidden) shown += 1;
     });
