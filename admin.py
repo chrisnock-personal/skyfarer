@@ -686,6 +686,9 @@ def _channel_summary(cid: str, values: dict) -> str:
         return f"Events API v2 · severity {effective(values, 'PAGERDUTY_SEVERITY')}"
     if cid == "teams" and v("TEAMS_WEBHOOK_URL"):
         return "Workflows webhook"
+    if cid == "email" and v("EMAIL_SMTP_HOST"):
+        n = len(settings.split_list(v("EMAIL_TO")))
+        return f"{v('EMAIL_SMTP_HOST')} · {n} recipient{'s' if n != 1 else ''}"
     if cid == "snmp" and v("SNMP_TRAP_TARGETS"):
         n = len(settings.split_list(v("SNMP_TRAP_TARGETS")))
         return f"v2c traps to {n} receiver{'s' if n != 1 else ''}"
@@ -1043,6 +1046,12 @@ def run_test(channel: str) -> tuple[bool, str]:
             n = len(notifiers.SNMP_TRAP_TARGETS)
             message = (f"Test trap sent to {n} receiver{'s' if n != 1 else ''}. Traps get no reply, "
                        "so check that your receiver logged it.")
+        elif channel == "email":
+            n = len(notifiers.EMAIL_TO)
+            if result:
+                return False, (f"The mail server took the test for {n - len(result)} of {n} recipients "
+                               f"and refused {', '.join(result)}.")
+            message = f"Test email sent to {n} recipient{'s' if n != 1 else ''}."
         elif channel.startswith("webhook-"):
             message = "The receiver accepted a test “opened” request."
         else:
