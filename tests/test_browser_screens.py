@@ -2,7 +2,8 @@
 dashboard filters and the History CSV export. The app runs in Chromium on a
 local port; the database is replaced by a small in-memory store, so no
 Postgres is needed. The test fails if a page throws a JavaScript error.
-Skipped when Playwright or Chromium is not installed.
+Skipped when Playwright or Chromium is not installed; with
+SKYFARER_REQUIRE_BROWSER=1 it fails instead.
 Run with: python -m unittest tests.test_browser_screens"""
 import os
 import sys
@@ -65,6 +66,13 @@ def _fake_get_conn():
     return _Ctx()
 
 
+def _unavailable(reason):
+    """Skip, except where the browser tests must run (CI)."""
+    if os.getenv("SKYFARER_REQUIRE_BROWSER") == "1":
+        raise AssertionError(reason)
+    raise unittest.SkipTest(reason)
+
+
 class BrowserBase(unittest.TestCase):
     """Starts Chromium once for the class and the app once per test."""
 
@@ -75,13 +83,13 @@ class BrowserBase(unittest.TestCase):
         try:
             from playwright.sync_api import sync_playwright
         except ImportError:
-            raise unittest.SkipTest("playwright not installed")
+            _unavailable("playwright not installed")
         cls._pw = sync_playwright().start()
         try:
             cls.browser = cls._pw.chromium.launch()
         except Exception as exc:  # Chromium binary missing
             cls._pw.stop()
-            raise unittest.SkipTest(f"chromium not available: {exc}")
+            _unavailable(f"chromium not available: {exc}")
 
     @classmethod
     def tearDownClass(cls):

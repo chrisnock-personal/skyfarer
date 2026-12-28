@@ -29,7 +29,7 @@ jobs:
         run: python -m unittest discover tests -q
 
   browser:
-    # GH #51: the Settings pages and the viewer view in a real browser.
+    # Every real-browser test. The unittest job has no Playwright and skips them.
     name: browser (Settings and viewer)
     # Playwright 1.56 cannot install Chromium on newer Ubuntu releases.
     runs-on: ubuntu-24.04
@@ -58,7 +58,9 @@ jobs:
         env:
           SKYFARER_TEST_DATABASE_URL: postgresql://postgres:skyfarer@127.0.0.1:5432/postgres
           SKYFARER_REQUIRE_BROWSER: "1"
-        run: python -m unittest tests.test_browser_settings -v
+        run: >-
+          python -m unittest -v tests.test_browser_settings
+          tests.test_browser_screens tests.test_sla_browser
 
   skill-scripts:
     # The skill scripts claim Python 3.9+ and need only the standard library.
