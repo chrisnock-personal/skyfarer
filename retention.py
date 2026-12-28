@@ -63,8 +63,14 @@ def cap_table(cur, table, time_col, where, max_bytes):
     return cur.rowcount
 
 
-def cull(conn, now=None):
-    """Apply every limit once. `conn` is a psycopg2 connection; the caller commits."""
+def cull(conn, now=None, feed_guids=None):
+    """Apply every limit once. `conn` is a psycopg2 connection; the caller commits.
+
+    `feed_guids` is the set of entry IDs in the last complete feed read. Resolved
+    incidents are deleted only if none of their IDs is in it: a deleted incident
+    still listed by a provider would come back as new and notify again. With no
+    complete read (None, e.g. on the first cycle or after a feed error), resolved
+    incidents are kept this time."""
     lim = limits()
     removed = {}
     with conn.cursor() as cur:
@@ -83,15 +89,21 @@ def cull(conn, now=None):
                         (lim["saved_days"],))
             if cur.rowcount:
                 removed["notifications (age)"] = cur.rowcount
-            cur.execute("""
-                DELETE FROM incidents i
-                WHERE i.state = 'resolved' AND i.resolved_at < NOW() - %s * INTERVAL '1 day'
-                  AND NOT EXISTS (SELECT 1 FROM notifications n
-                                  WHERE n.incident_id = i.id AND n.status = 'pending')
-                  AND NOT EXISTS (SELECT 1 FROM held_alerts h WHERE h.incident_id = i.id)""",
-                        (lim["saved_days"],))
-            if cur.rowcount:
-                removed["resolved incidents (age)"] = cur.rowcount
+            if feed_guids is None:
+                log.info("retention: resolved incidents kept (no complete feed read)")
+            else:
+                cur.execute("""
+                    DELETE FROM incidents i
+                    WHERE i.state = 'resolved' AND i.resolved_at < NOW() - %s * INTERVAL '1 day'
+                      AND NOT EXISTS (SELECT 1 FROM notifications n
+                                      WHERE n.incident_id = i.id AND n.status = 'pending')
+                      AND NOT EXISTS (SELECT 1 FROM held_alerts h WHERE h.incident_id = i.id)
+                      AND i.guid <> ALL(%s)
+                      AND NOT EXISTS (SELECT 1 FROM incident_updates u
+                                      WHERE u.incident_id = i.id AND u.guid = ANY(%s))""",
+                            (lim["saved_days"], list(feed_guids), list(feed_guids)))
+                if cur.rowcount:
+                    removed["resolved incidents (age)"] = cur.rowcount
         n = cap_table(cur, "notifications", "created_at", finished, lim["saved_bytes"])
         if n:
             removed["notifications (size)"] = n
@@ -100,11 +112,11 @@ def cull(conn, now=None):
     return removed
 
 
-def run(get_conn, now=None):
+def run(get_conn, now=None, feed_guids=None):
     """Open a connection, apply the limits, commit. Errors are logged, not raised."""
     try:
         with get_conn() as conn:
-            return cull(conn, now=now)
+            return cull(conn, now=now, feed_guids=feed_guids)
     except Exception:
         log.exception("retention cull failed")
         return {}
