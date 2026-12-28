@@ -40,6 +40,7 @@ import db  # noqa: E402
 import feeds  # noqa: E402
 import notifiers  # noqa: E402
 import providers  # noqa: E402
+import retention  # noqa: E402
 import settings  # noqa: E402
 from feeds import FeedEntry, fmt_dt  # noqa: E402
 
@@ -515,8 +516,11 @@ def main() -> None:
     log.info("Notification channels: %s", ", ".join(notifiers.enabled_channels()) or "none")
     log.info("Starting continuous poll loop (every %ds)", poll_interval())
     first = True
+    culls = retention.Hourly()
     while True:
         try:
+            if culls.due():
+                retention.run(db.get_conn)  # poll_log, notifications, resolved incidents
             if not first:
                 # Changes made in the dashboard since the last poll.
                 before = _snapshot()
