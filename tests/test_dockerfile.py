@@ -1,6 +1,7 @@
 """Keep the image runnable: the entrypoint's local modules must ship in it.
 Run with: python -m unittest discover tests"""
 import ast
+import glob
 import json
 import os
 import shlex
@@ -57,8 +58,10 @@ class DockerImage(unittest.TestCase):
             if keyword == "COPY":
                 parts = [part for part in shlex.split(arguments)
                          if not part.startswith("--")]
-                copied.update(os.path.basename(part.rstrip("/"))
-                              for part in parts[:-1])  # last part is the target
+                for part in parts[:-1]:  # last part is the target
+                    name = os.path.basename(part.rstrip("/"))
+                    matches = glob.glob(os.path.join(ROOT, part)) if "*" in part else []
+                    copied.update([os.path.basename(m) for m in matches] or [name])
         return copied
 
     def entrypoint_scripts(self):
@@ -81,7 +84,9 @@ class DockerImage(unittest.TestCase):
     def test_entrypoint_local_imports_are_copied(self):
         copied = self.copied_sources()
         required = set()
+        # The dashboard starts through gunicorn (entrypoint.sh), not the ENTRYPOINT.
         pending = [script[:-3] for script in self.entrypoint_scripts()]
+        pending += ["wsgi", "gunicorn.conf"]
         while pending:
             module = pending.pop()
             if module in required or not os.path.isfile(
