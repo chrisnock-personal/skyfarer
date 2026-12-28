@@ -331,7 +331,8 @@ def get_open_guids(conn) -> dict[str, dict]:
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute(
             "SELECT id, guid, ticket_id, provider, region, title, summary, "
-            "event_words, COALESCE(updated_at, ingested_at) AS last_seen "
+            "event_words, is_maintenance, detected_at, scheduled_until, "
+            "COALESCE(updated_at, ingested_at) AS last_seen "
             "FROM incidents WHERE state = 'open'"
         )
         return {row["guid"]: dict(row) for row in cur.fetchall()}
@@ -468,6 +469,17 @@ def refresh_incident(conn, incident_id: int, *, title: str, summary: str,
              WHERE id = %s
         """, (title, summary, link, feed_updated, added_updates,
               datetime.now(timezone.utc), event_words, incident_id))
+
+
+def refresh_window(conn, incident_id: int, *, start: datetime, until: datetime | None) -> None:
+    """A planned window moved or was given an end: store the feed's start and end (#52). The start is kept in
+    detected_at, which is the scheduled start for maintenance."""
+    with conn.cursor() as cur:
+        cur.execute("""
+            UPDATE incidents
+               SET detected_at = %s, scheduled_until = %s, updated_at = %s
+             WHERE id = %s
+        """, (start, until, datetime.now(timezone.utc), incident_id))
 
 
 def add_notification(conn, *, incident_id: int, channel: str, event: str,

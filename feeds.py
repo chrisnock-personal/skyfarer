@@ -569,6 +569,37 @@ def fetch_aws_entries(errors: FeedErrors) -> list[FeedEntry]:
     return entries
 
 
+# OVH scheduled notices give the window in two places (checked against the public feed, 2026-12-28):
+#   "<b>End time :</b> 11/02/2027 17:00 UTC" (dd/mm/yyyy), and a header such as
+#   "Feb 9, 2027, 09:00 UTC - Feb 11, 2027, 17:00 UTC" (same-day: "Jan 13, 2027, 09:30 UTC - 11:00 UTC").
+OVH_END_LINE = re.compile(r"End time\s*:\s*(?:</b>)?\s*(\d{2})/(\d{2})/(\d{4})\s+(\d{2}):(\d{2})\s*UTC", re.IGNORECASE)
+OVH_HEADER = re.compile(
+    r"([A-Za-z]{3})\s+(\d{1,2}),\s*(\d{4}),\s*(\d{1,2}):(\d{2})\s*(?:UTC)?\s*-\s*"
+    r"(?:([A-Za-z]{3})\s+(\d{1,2}),\s*(\d{4}),\s*)?(\d{1,2}):(\d{2})\s*UTC")
+
+
+def ovh_window_end(raw: str) -> Optional[datetime]:
+    """When an OVH scheduled notice ends (UTC), from its raw HTML; None when the notice does not say.
+    The start is the entry's pubDate, which for a scheduled event is the window start."""
+    text = (raw or "").replace("&nbsp;", " ")
+    match = OVH_END_LINE.search(text)
+    if match:
+        day, month, year, hour, minute = (int(g) for g in match.groups())
+        return datetime(year, month, day, hour, minute, tzinfo=timezone.utc)
+    flat = re.sub(r"<[^>]+>", "", text)
+    match = OVH_HEADER.search(flat)
+    if not match:
+        return None
+    m1, d1, y1, _h1, _n1, m2, d2, y2, h2, n2 = match.groups()
+    if m2 is None:  # same-day form: the end shares the start's date
+        m2, d2, y2 = m1, d1, y1
+    try:
+        end_month = datetime.strptime(m2.title(), "%b").month
+        return datetime(int(y2), end_month, int(d2), int(h2), int(n2), tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
 def fetch_ovh_entries(errors: FeedErrors) -> list[FeedEntry]:
     entries: list[FeedEntry] = []
     if not OVH_REGIONS:
@@ -594,6 +625,8 @@ def fetch_ovh_entries(errors: FeedErrors) -> list[FeedEntry]:
             published_dt=_pub_dt(entry),
             updated_dt=_updated_dt(entry),
             is_maintenance=SCHEDULED_MARKER in entry.get("summary", "").lower(),
+            scheduled_until=(ovh_window_end(entry.get("summary", entry.get("description", "")))
+                             if SCHEDULED_MARKER in entry.get("summary", "").lower() else None),
         ))
     return entries
 

@@ -213,6 +213,23 @@ def _update_from_stable(conn, rec: dict, entry: FeedEntry, dry_run: bool) -> Non
     rec.update(title=entry.title, summary=entry.summary)
 
 
+def _window_moved(rec: dict, entry: FeedEntry) -> bool:
+    """Has a planned window's start or end changed since it was stored? An old row has no end yet."""
+    start = entry.published_dt
+    return ((start is not None and rec.get("detected_at") != start)
+            or rec.get("scheduled_until") != entry.scheduled_until)
+
+
+def _sync_window(conn, rec: dict, entry: FeedEntry) -> None:
+    """Keep an open planned window's start and end as the feed gives them now (#52). Rescheduled work
+    moves in the calendar; rows stored before the end was known get it on the next poll."""
+    if not _window_moved(rec, entry):
+        return
+    start = entry.published_dt or rec.get("detected_at")
+    db.refresh_window(conn, rec["id"], start=start, until=entry.scheduled_until)
+    log.info("Window updated: [%s] %s – %s", entry.provider, entry.region, entry.title)
+
+
 def _regions(region: str) -> set[str]:
     return set(region.split(", "))
 
@@ -451,6 +468,8 @@ def poll_once(dry_run: bool = False) -> tuple[int, int]:
                 elif entry.guid in open_incidents and _changed(open_incidents[entry.guid], entry):
                     _update_from_stable(conn, open_incidents[entry.guid], entry, dry_run)
                     updated += 1
+                if entry.guid in open_incidents and entry.is_maintenance and not entry.is_resolved:
+                    _sync_window(conn, open_incidents[entry.guid], entry)
 
             for provider in GROUPED_PROVIDERS:
                 new, done = _process_grouped(
