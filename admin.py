@@ -26,6 +26,7 @@ from flask import (Blueprint, abort, current_app, flash, g, jsonify, redirect, r
 
 import api
 import api_errors
+import catalogue
 import custom_feeds
 import db
 import feeds
@@ -578,6 +579,8 @@ def providers():
         options.insert(0, (current_interval, f"{current_interval} seconds"))
     return render_template("settings_providers.html", cards=cards,
                            feed_cards=[_feed_card(r, feed_errors, last) for r in added],
+                           catalogue=catalogue.marked(r["url"] for r in added),
+                           catalogue_tags=catalogue.TAGS,
                            keywords=settings.split_list(values.get("FILTER_KEYWORDS", "")),
                            interval=current_interval, interval_options=options,
                            stale_days=effective(values, "AWS_STALE_DAYS"),
