@@ -151,20 +151,23 @@ labels and configured flags, never values. Lists are cursor-paginated (50 by
 default, 200 maximum), timestamps are ISO 8601, and errors are
 `application/problem+json` with a `detail` and per-field `errors`.
 
-Every endpoint other than `openapi.json` and `bootstrap` needs
-`Authorization: Bearer <token>`; cookie sessions are not accepted. Admins
-create tokens under **Settings > API tokens**, naming what they're for and
-choosing scopes such as `incidents:read` or `settings:write`. A token is shown
-once and stored only as a SHA-256 hash. It acts as its user, so a viewer's token
-can never write anything even if given a write scope; admin endpoints check the
-role again on every request. For automation, create a *service account* (no
-password, no sign-in) to own the token. Revoke a token from the same page; its
-`last_used_at` is recorded. Requests are throttled per token and per client IP
-(120 and 300 per minute by default), with `429` and `Retry-After` when exceeded.
-Counters are in Postgres, so several dashboard workers share them. The two limits
-are startup settings, not dashboard settings: set `SKYFARER_API_RATE_LIMIT` and
-`SKYFARER_API_IP_RATE_LIMIT` in the environment before starting the dashboard and
-restart it after changing them.
+Every endpoint other than `openapi.json` and `bootstrap` needs `Authorization:
+Bearer <token>`; cookie sessions are not accepted. Admins create tokens under
+**Settings > API tokens**, naming what they're for and choosing scopes such as
+`incidents:read` or `settings:write`. A token is shown once and stored only as
+a SHA-256 hash. It acts as its user, so a viewer's token can never write
+anything even if given a write scope; admin endpoints check the role again on
+every request.
+
+For automation, create a *service account* (no password, no sign-in) to own the
+token. Revoke a token from the same page; its `last_used_at` is recorded.
+
+Requests are throttled per token and per client IP (120 and 300 per minute by
+default), with `429` and `Retry-After` when exceeded. Counters are in Postgres,
+so several dashboard workers share them. The two limits are startup settings,
+not dashboard settings: set `SKYFARER_API_RATE_LIMIT` and
+`SKYFARER_API_IP_RATE_LIMIT` in the environment before starting the dashboard
+and restart it after changing them.
 
 ```sh
 export SKYFARER_URL=https://127.0.0.1:8443
@@ -579,20 +582,22 @@ it later; `SERVICENOW_RESOLVE=false` only adds a work note and leaves it for a
 person. The close code must be one your instance accepts.
 
 **Jira Service Management.** Requests are raised in the service project
-`JSM_PROJECT` (its key, such as `ITSM`) with the request type `JSM_REQUEST_TYPE`
-(its name; empty takes the project's first), as the Atlassian account
-`JSM_EMAIL` with a personal API token from id.atlassian.com (an organisation
-admin API key won't work). The account must be an agent on the service desk.
+`JSM_PROJECT` (its key, such as `ITSM`) with the request type
+`JSM_REQUEST_TYPE` (its name; empty takes the project's first), as the
+Atlassian account `JSM_EMAIL` with a personal API token from id.atlassian.com
+(an organisation admin API key won't work). The account must be an agent on the
+service desk.
+
 Updates are internal comments. When the incident ends, Skyfarer adds an
-internal comment and applies the workflow transition named in
-`JSM_TRANSITION` (by default `Resolve`; part of a name will do), found through
-Jira's issue API, because the Service Desk API only offers the transitions a
-customer may make. `JSM_RESOLVE=false` leaves a comment instead. A name that
-doesn't exist fails with a list of the ones that do, which the test button
-shows. `JSM_EXTRA_FIELDS` adds request fields, such as
-`{"priority": {"name": "High"}}`. Tested against a real Jira Service Management
-Cloud site with the IT service management template, where `Resolve` moves a
-request to Completed.
+internal comment and applies the workflow transition named in `JSM_TRANSITION`
+(by default `Resolve`; part of a name will do), found through Jira's issue API,
+because the Service Desk API only offers the transitions a customer may make.
+`JSM_RESOLVE=false` leaves a comment instead. A name that doesn't exist fails
+with a list of the ones that do, which the test button shows.
+
+`JSM_EXTRA_FIELDS` adds request fields, such as `{"priority": {"name":
+"High"}}`. Tested against a real Jira Service Management Cloud site with the IT
+service management template, where `Resolve` moves a request to Completed.
 
 ![The Jira Service Management editor, with the site name and account email blurred](docs/images/jsm-editor.png)
 
