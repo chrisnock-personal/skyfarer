@@ -183,6 +183,55 @@ class SettingsAndViewer(unittest.TestCase):
             overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
             self.assertLessEqual(overflow, 0, f"sideways scroll at {width}px")
 
+    def test_channel_quiet_hours(self):
+        self._channel_quiet_hours(1100)
+
+    def test_channel_quiet_hours_on_a_phone(self):
+        self._channel_quiet_hours(390)
+
+    def _channel_quiet_hours(self, width):
+        expect = self.expect
+        page = self._page()
+        page.set_viewport_size({"width": width, "height": 800})
+        self._sign_in(page, ADMIN_EMAIL)
+        pause = page.get_by_role("region", name="Pause paging")
+
+        # An alert channel: saved, shown as paused, then removed.
+        page.goto("/settings/channels?open=pagerduty")
+        card = page.locator("#ch-pagerduty")
+        card.get_by_label("Channel quiet from").fill("00:00")
+        card.get_by_role("button", name="Save", exact=True).click()
+        expect(card.get_by_text("Quiet hours need two different times")).to_be_visible()
+        card.get_by_label("Channel quiet from").fill("00:00")
+        card.get_by_label("Channel quiet to").fill("23:59")
+        card.get_by_role("button", name="Save", exact=True).click()
+        expect(page.get_by_text("PagerDuty quiet hours set to 00:00 to 23:59")).to_be_visible()
+        expect(card.get_by_label("Channel quiet to")).to_have_value("23:59")
+        expect(pause.get_by_text("PagerDuty has its own quiet hours, 00:00 to 23:59")).to_be_visible()
+        expect(pause.get_by_text("Active now")).to_be_visible()
+        overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+        self.assertLessEqual(overflow, 0, f"sideways scroll at {width}px")
+        card.get_by_label("Channel quiet from").fill("")
+        card.get_by_label("Channel quiet to").fill("")
+        card.get_by_role("button", name="Save", exact=True).click()
+        expect(page.get_by_text("PagerDuty quiet hours turned off.")).to_be_visible()
+        expect(pause.get_by_text("has its own quiet hours")).to_have_count(0)
+
+        # A webhook can have them from the start.
+        page.goto("/settings/channels?open=new")
+        new = page.locator("#ch-new")
+        new.locator("input[name=name]").fill("Sample hook")
+        new.locator("input[name=url]").fill("https://hooks.example.com/sample")
+        new.get_by_label("Channel quiet from").fill("22:00")
+        new.get_by_label("Channel quiet to").fill("07:00")
+        new.get_by_role("button", name="Add webhook").click()
+        expect(pause.get_by_text("Sample hook has its own quiet hours, 22:00 to 07:00")).to_be_visible()
+
+        # Ticket channels always record, so they have no quiet hours.
+        page.goto("/settings/channels?open=zendesk")
+        expect(page.locator("#ch-zendesk").get_by_role("button", name="Save", exact=True)).to_be_visible()
+        expect(page.locator("#ch-zendesk").get_by_label("Channel quiet from")).to_have_count(0)
+
     def test_admin_saves_on_every_settings_page(self):
         expect = self.expect
         page = self._page()

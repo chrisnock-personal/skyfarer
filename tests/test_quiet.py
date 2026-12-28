@@ -38,6 +38,13 @@ class Windows(unittest.TestCase):
         self.assertFalse(quiet.paused(config, "Azure", utc(2026, 1, 10, 17)))
         self.assertFalse(quiet.paused(config, "AWS", utc(2026, 1, 10, 18)))
 
+    def test_a_channels_own_hours_pause_only_that_channel(self):
+        config = {"channels": {"pagerduty": NIGHT}}
+        night = utc(2026, 1, 10, 23)
+        self.assertTrue(quiet.paused(config, "AWS", night, "pagerduty"))
+        self.assertFalse(quiet.paused(config, "AWS", night, "teams"))
+        self.assertFalse(quiet.paused(config, "AWS", utc(2026, 1, 10, 12), "pagerduty"))
+
     def test_next_time_is_today_or_tomorrow(self):
         now = utc(2026, 1, 10, 17)
         self.assertEqual(quiet.next_time("18:00", "UTC", now), utc(2026, 1, 10, 18))
@@ -70,6 +77,16 @@ class Enqueue(unittest.TestCase):
 
     def alerts(self):
         return [event for channel, event in self.queued if channel == "pagerduty"]
+
+    def test_a_channels_own_quiet_hours_hold_its_alert(self):
+        now = datetime.now(timezone.utc)
+        window = {"from": f"{now - timedelta(hours=1):%H:%M}",
+                  "to": f"{now + timedelta(hours=1):%H:%M}", "tz": "UTC"}
+        self.config = {"channels": {"pagerduty": window}}
+        self.send("opened", "resolved")
+        self.assertEqual(self.alerts(), [])
+        self.assertEqual(self.held, [1])
+        self.assertEqual(self.queued, [("zendesk", "opened"), ("zendesk", "resolved")])
 
     def test_opened_and_resolved_while_paused_stays_silent(self):
         self.mute()

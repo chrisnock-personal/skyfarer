@@ -1267,8 +1267,8 @@ def enqueue(conn, incident_id: int, event: str, payload: dict, *, alert: bool = 
     systems record everything. Those channels only hear how an incident ends
     if they heard it begin, so a suppressed incident stays silent throughout.
 
-    Quiet hours and provider mutes pause the same channels: no opening or
-    update is queued. An ending still goes to a channel that heard the opening,
+    Quiet hours (shared, or one channel's own) and provider mutes pause the
+    same channels: no opening or update is queued. An ending still goes to a channel that heard the opening,
     so nothing is left open at the other end."""
     pause = None  # read once, and only if an alert channel needs it
     for channel in enabled_channels():
@@ -1286,7 +1286,7 @@ def enqueue(conn, incident_id: int, event: str, payload: dict, *, alert: bool = 
                 if pause is None:
                     pause = db.pause_settings(conn)
                 if quiet.paused(pause, payload.get("provider", ""),
-                                datetime.now(timezone.utc)):
+                                datetime.now(timezone.utc), channel):
                     if event == "opened":
                         db.hold_alert(conn, incident_id)
                     continue
