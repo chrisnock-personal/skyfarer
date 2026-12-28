@@ -1,0 +1,105 @@
+"""Real-browser layout checks at phone widths (360 and 390 px) and at desktop
+(1280 px) for the screens that had only desktop browser coverage: sign-in,
+first-run setup, the dashboard, History, and the Settings pages for SLA,
+single sign-on, TLS, API tokens and users. Each page must load without
+JavaScript errors, show its main content, and not scroll sideways.
+
+Uses the in-memory harness from test_browser_screens, so no Postgres is needed.
+Skipped when Playwright or Chromium is not installed; with
+SKYFARER_REQUIRE_BROWSER=1 it fails instead.
+Run with: python -m unittest tests.test_browser_phone_screens"""
+import re
+import unittest
+
+try:
+    from tests.test_browser_screens import BrowserBase
+except ImportError:  # run as: python -m unittest discover tests
+    from test_browser_screens import BrowserBase
+
+WIDTHS = (360, 390, 1280)
+
+SETTINGS_HEADINGS = {
+    "sla": "SLA targets",
+    "sso": "Single sign-on",
+    "tls": "TLS certificate",
+    "tokens": "API tokens",
+    "users": "Users and access",
+}
+
+
+class _Layout(BrowserBase):
+    """Opens a fresh page at a width and checks it has no sideways scroll."""
+
+    def _at(self, width, signed_in):
+        page = self._page(signed_in=signed_in)
+        page.set_viewport_size({"width": width, "height": 800})
+        return page
+
+    def _no_sideways_scroll(self, page):
+        overflow = page.evaluate(
+            "document.documentElement.scrollWidth - document.documentElement.clientWidth")
+        self.assertLessEqual(overflow, 0, f"page scrolls sideways at {page.viewport_size}")
+
+
+class SignInLayout(_Layout):
+    user_count_value = 1
+
+    def test_sign_in_form_fits(self):
+        from playwright.sync_api import expect
+        for width in WIDTHS:
+            with self.subTest(width=width):
+                page = self._at(width, signed_in=False)
+                page.goto(f"{self.base}/login")
+                expect(page.locator("input[name=email]")).to_be_visible()
+                expect(page.locator("input[name=password]")).to_be_visible()
+                self._no_sideways_scroll(page)
+                self.assertNoPageErrors()
+
+
+class FirstRunSetupLayout(_Layout):
+    user_count_value = 0
+
+    def test_setup_form_fits(self):
+        from playwright.sync_api import expect
+        for width in WIDTHS:
+            with self.subTest(width=width):
+                page = self._at(width, signed_in=False)
+                page.goto(f"{self.base}/setup")
+                expect(page.locator("#code")).to_be_visible()
+                expect(page.get_by_role("button", name="Create admin account")).to_be_visible()
+                self._no_sideways_scroll(page)
+                self.assertNoPageErrors()
+
+
+class SignedInScreensLayout(_Layout):
+    user_count_value = 1
+
+    def test_dashboard_and_history_fit(self):
+        from playwright.sync_api import expect
+        for width in WIDTHS:
+            with self.subTest(width=width):
+                page = self._at(width, signed_in=True)
+                page.goto(f"{self.base}/")
+                expect(page.get_by_text(re.compile("^Watching "))).to_be_visible()
+                self._no_sideways_scroll(page)
+
+                page.goto(f"{self.base}/history")
+                expect(page.get_by_role("link", name="Export CSV").first).to_be_visible()
+                self._no_sideways_scroll(page)
+                self.assertNoPageErrors()
+
+    def test_settings_pages_fit(self):
+        from playwright.sync_api import expect
+        for width in WIDTHS:
+            for slug, heading in SETTINGS_HEADINGS.items():
+                with self.subTest(width=width, page=slug):
+                    page = self._at(width, signed_in=True)
+                    response = page.goto(f"{self.base}/settings/{slug}")
+                    self.assertEqual(response.status, 200, slug)
+                    expect(page.get_by_role("heading", level=1)).to_have_text(heading)
+                    self._no_sideways_scroll(page)
+                    self.assertNoPageErrors()
+
+
+if __name__ == "__main__":
+    unittest.main()

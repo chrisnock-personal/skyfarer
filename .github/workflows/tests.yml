@@ -61,6 +61,7 @@ jobs:
         run: >-
           python -m unittest -v tests.test_browser_settings
           tests.test_browser_screens tests.test_sla_browser
+          tests.test_browser_phone_screens
 
   skill-scripts:
     # The skill scripts claim Python 3.9+ and need only the standard library.
