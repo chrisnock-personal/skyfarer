@@ -51,8 +51,15 @@ def mutes(config: dict, now: datetime) -> dict[str, datetime]:
     return out
 
 
-def paused(config: dict, provider: str, now: datetime) -> bool:
-    return is_quiet(config, now) or provider in mutes(config, now)
+def channel_window(config: dict, channel: str) -> dict:
+    """One channel's own quiet hours ({} if it has none)."""
+    return (config.get("channels") or {}).get(channel) or {}
+
+
+def paused(config: dict, provider: str, now: datetime, channel: str = "") -> bool:
+    """A channel's own quiet hours add to the shared ones and the mutes."""
+    return (is_quiet(config, now) or provider in mutes(config, now)
+            or is_quiet(channel_window(config, channel), now))
 
 
 def next_time(hhmm: str, tz: str, now: datetime) -> Optional[datetime]:

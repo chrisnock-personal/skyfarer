@@ -66,6 +66,19 @@
 </div>
 {% endmacro %}
 
+{% macro quiet_fields(start, end) %}
+<fieldset class="field wide">
+  <legend>Quiet hours for this channel</legend>
+  <input type="hidden" name="quiet_tz" data-tz>
+  <div class="pause-fields">
+    <input class="input short" type="time" name="quiet_from" value="{{ start }}" aria-label="Channel quiet from">
+    <span>to</span>
+    <input class="input short" type="time" name="quiet_to" value="{{ end }}" aria-label="Channel quiet to">
+  </div>
+  <span class="help">Optional. Adds to the quiet hours and mutes under Pause paging. Leave both empty for none.</span>
+</fieldset>
+{% endmacro %}
+
 {% macro hook_fields(h, prefix) %}
 <div class="form-grid">
   <div class="field">
@@ -100,6 +113,7 @@
     <textarea class="input" id="{{ prefix }}-tpl" name="template" placeholder='{"text": "{{ '{{' }}event{{ '}}' }}: [{{ '{{' }}provider{{ '}}' }}] {{ '{{' }}title{{ '}}' }} {{ '{{' }}link{{ '}}' }}"}'>{{ h.template }}</textarea>
     <span class="help">Empty sends every field as JSON. Fields: {{ fields_known }}. Checked when you save.</span>
   </div>
+  {{ quiet_fields(h.quiet_from, h.quiet_to) }}
 </div>
 {% endmacro %}
 
@@ -172,14 +186,17 @@
     <button type="submit" class="btn small" name="unmute" value="1" aria-label="Unmute {{ m.provider }}">Unmute</button>
   </form>
   {% endfor %}
+  {% for c in pause.channels %}
+  <div class="pause-muted">
+    <span>{{ c.name }} has its own quiet hours, {{ c['from'] }} to {{ c.to }} ({{ c.tz }})</span>
+    {% if c.active %}<span class="badge pending">Active now</span>{% endif %}
+  </div>
+  {% endfor %}
   {% if pause.held %}
-  <p class="hint">{{ pause.held }} alert{{ 's' if pause.held != 1 }} held back in the last 24 hours. Listed on <a href="{{ url_for('history_page') }}">Incidents</a>, not sent.</p>
+  <p class="hint">{{ pause.held }} alert{{ 's' if pause.held != 1 }} held back from a paused channel in the last 24 hours. Listed on <a href="{{ url_for('history_page') }}">Incidents</a>.</p>
   {% endif %}
-  <p class="hint">Endings still reach a channel that heard the opening.</p>
+  <p class="hint">For quiet hours on one alert channel or webhook only, use its Edit button. Endings still reach a channel that heard the opening.</p>
 </section>
-<script>
-  document.querySelectorAll('[data-tz]').forEach(function (i) { i.value = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; });
-</script>
 
 {% for g in groups %}
 <section style="display: flex; flex-direction: column; gap: 12px" aria-labelledby="grp-{{ g.id }}">
@@ -222,6 +239,7 @@
             </div>
           {% endif %}
         {% endfor %}
+        {% if c.quiet is not none %}{{ quiet_fields(c.quiet['from'], c.quiet.to) }}{% endif %}
       </div>
       {{ test_result(c.id) }}
       <div class="actions">
@@ -276,7 +294,7 @@
     <form class="editor" method="post" action="{{ url_for('admin.webhook_new') }}">
       <input type="hidden" name="csrf" value="{{ csrf_token() }}">
       {{ error_list() }}
-      {% set blank = {'name': new_hook.get('name', '') if new_hook else '', 'url': new_hook.get('url', '') if new_hook else '', 'method': new_hook.get('method', 'POST') if new_hook else 'POST', 'events': new_hook.getlist('events') if new_hook else [], 'content_type': new_hook.get('content_type', '') if new_hook else '', 'template': new_hook.get('template', '') if new_hook else '', 'secret_stored': none, 'headers_stored': none} %}
+      {% set blank = {'name': new_hook.get('name', '') if new_hook else '', 'url': new_hook.get('url', '') if new_hook else '', 'method': new_hook.get('method', 'POST') if new_hook else 'POST', 'events': new_hook.getlist('events') if new_hook else [], 'content_type': new_hook.get('content_type', '') if new_hook else '', 'template': new_hook.get('template', '') if new_hook else '', 'secret_stored': none, 'headers_stored': none, 'quiet_from': new_hook.get('quiet_from', '') if new_hook else '', 'quiet_to': new_hook.get('quiet_to', '') if new_hook else ''} %}
       {{ hook_fields(blank, 'new') }}
       <div class="actions">
         <span></span>
@@ -291,4 +309,7 @@
   <a class="btn dashed" style="align-self: flex-start" href="{{ url_for('admin.channels', open='new') }}#ch-new">+ Add a webhook</a>
   {% endif %}
 </section>
+<script>
+  document.querySelectorAll('[data-tz]').forEach(function (i) { i.value = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; });
+</script>
 {% endblock %}

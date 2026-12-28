@@ -748,8 +748,11 @@ def channels(submitted: Optional[dict] = None, open_id: Optional[str] = None,
                 fields.append({"f": f, "value": value, "stored": stored(f.key) if f.kind == "secret" else None,
                                "bad": f.key in unreadable,
                                "checked": (sub.get(f.key) if sub is not None else value == "true")})
+            window = _window_for(c.id, (submitted or {}).get(c.id), pause["windows"])
             cards.append({"id": c.id, "name": c.name, "on": on, "fields": fields,
-                          "summary": _channel_summary(c.id, values),
+                          "quiet": window if group == "alerts" else None,
+                          "summary": _channel_summary(c.id, values)
+                                     + _quiet_summary(pause["windows"].get(c.id)),
                           **status(c.id, on, c.id in enabled,
                                    any(f.key in values for f in c.fields
                                        if f.default == "" and f.kind != "bool"))})
@@ -761,8 +764,10 @@ def channels(submitted: Optional[dict] = None, open_id: Optional[str] = None,
         sub = (submitted or {}).get(h.channel)
         src = sub if sub is not None else None
         url = urlsplit(h.url)
+        window = _window_for(h.channel, sub, pause["windows"])
         hook_cards.append({
             "id": w["id"], "channel": h.channel, "on": w["enabled"],
+            "quiet_from": window.get("from", ""), "quiet_to": window.get("to", ""),
             "name": src.get("name", "") if src else h.name,
             "url": src.get("url", "") if src else h.url,
             "method": src.get("method", "") if src else h.method,
@@ -775,11 +780,18 @@ def channels(submitted: Optional[dict] = None, open_id: Optional[str] = None,
             "secret_bad": settings.webhook_secret_key(w["id"], "secret") in unreadable,
             "summary": f"{h.method} to {url.netloc or h.url}"
                        + (" · " + ", ".join(h.events) if h.events else " · follows the alert rules")
-                       + (" · signed" if h.secret else ""),
+                       + (" · signed" if h.secret else "")
+                       + _quiet_summary(pause["windows"].get(h.channel)),
             **status(h.channel, w["enabled"], h.channel in enabled)})
         if w["unreadable"] and w["enabled"]:
             hook_cards[-1].update(status="Secret unreadable", tone="bad")
 
+    now = datetime.now(timezone.utc)
+    names = [(c["id"], c["name"]) for g in groups if g["id"] == "alerts" for c in g["cards"]]
+    names += [(h["channel"], h["name"]) for h in hook_cards]
+    pause["channels"] = [{**pause["windows"][cid], "id": cid, "name": name,
+                          "active": quiet.is_quiet(pause["windows"][cid], now)}
+                         for cid, name in names if cid in pause["windows"]]
     rules = {"events": settings.split_list(effective(values, "NOTIFY_EVENTS")),
              "max_age": effective(values, "NOTIFY_MAX_AGE_HOURS"),
              "retry": effective(values, "NOTIFY_RETRY_HOURS"),
@@ -799,12 +811,55 @@ def _pause_view(conn) -> dict:
     return {"from": config.get("from", ""), "to": config.get("to", ""),
             "tz": quiet.zone_name(config.get("tz", "")), "active": quiet.is_quiet(config, now),
             "muted": muted, "providers": feeds.PROVIDER_NAMES,
+            "windows": config.get("channels") or {},
             "held": db.held_alert_count(conn)}
 
 
 def _save_pause(conn, config: dict, what: str) -> None:
     db.save_pause_settings(conn, config)
     settings.history_add(conn, _actor(), what)
+
+
+def _quiet_summary(window: Optional[dict]) -> str:
+    return f" · quiet {window['from']} to {window['to']}" if window else ""
+
+
+def _window_for(channel: str, submitted, saved: dict) -> dict:
+    """The times to show in a channel's form: what was just typed, else what's saved."""
+    if submitted is not None and "quiet_from" in submitted:
+        return {"from": submitted.get("quiet_from", ""), "to": submitted.get("quiet_to", "")}
+    return saved.get(channel) or {}
+
+
+def _quiet_error(form) -> list[str]:
+    start, end = (form.get(k, "").strip() for k in ("quiet_from", "quiet_to"))
+    if (start or end) and (quiet.clock(start) is None or quiet.clock(end) is None or start == end):
+        return ["Quiet hours need two different times, or leave both empty."]
+    return []
+
+
+def _save_channel_quiet(conn, channel: str, name: str, form) -> bool:
+    """Save one channel's quiet hours from its form. True if they changed."""
+    if "quiet_from" not in form:
+        return False
+    start, end = (form.get(k, "").strip() for k in ("quiet_from", "quiet_to"))
+    config = db.pause_settings(conn)
+    windows = dict(config.get("channels") or {})
+    old = windows.get(channel) or {}
+    # Unchanged times keep their zone, even if saved from a browser elsewhere.
+    if (old.get("from", ""), old.get("to", "")) == (start, end):
+        return False
+    if start:
+        tz = quiet.zone_name(form.get("quiet_tz", "") or old.get("tz", ""))
+        windows[channel] = {"from": start, "to": end, "tz": tz}
+        what = f"{name} quiet hours set to {start} to {end} ({tz})"
+    else:
+        del windows[channel]
+        what = f"{name} quiet hours turned off"
+    config["channels"] = windows
+    _save_pause(conn, config, what)
+    flash(f"{what}.", "ok")
+    return True
 
 
 @bp.post("/settings/pause/quiet", endpoint="channel_quiet")
@@ -911,6 +966,9 @@ def channel_save(cid: str):
         return channels(submitted={cid: form}, open_id=cid,
                         errors=[f"{label} cannot be empty. Enter at least one, or leave the field as it is."
                                 for label in emptied])
+    quiet_errors = _quiet_error(form) if c.group == "alerts" else []
+    if quiet_errors:
+        return channels(submitted={cid: form}, open_id=cid, errors=quiet_errors)
     with db.get_conn() as conn:
         values = settings.load(conn)
         changes = _changes(values, proposed)
@@ -919,7 +977,10 @@ def channel_save(cid: str):
         if new_errors:
             conn.rollback()
             return channels(submitted={cid: form}, open_id=cid, errors=new_errors)
-        _saved_message(conn, settings.save(conn, changes, _actor()))
+        saved = settings.save(conn, changes, _actor())
+        quiet_changed = c.group == "alerts" and _save_channel_quiet(conn, cid, c.name, form)
+        if saved or not quiet_changed:
+            _saved_message(conn, saved)
     return redirect(url_for("admin.channels", open=cid) + f"#ch-{cid}")
 
 
@@ -1030,10 +1091,12 @@ def _hook_form(form, hook_id: Optional[int], existing: Optional[notifiers.Webhoo
 @bp.post("/settings/webhooks/new")
 def webhook_new():
     data, errors = _hook_form(request.form, None, None)
+    errors += _quiet_error(request.form)
     if errors:
         return channels(submitted={"new": request.form}, open_id="new", errors=errors)
     with db.get_conn() as conn:
         hook_id = settings.webhook_save(conn, None, data, _actor())
+        _save_channel_quiet(conn, f"webhook-{hook_id}", data["name"], request.form)
         flash(f"Webhook {data['name']!r} added. The poller uses it {_next_poll(conn)}.", "ok")
     return redirect(url_for("admin.channels", open=f"webhook-{hook_id}") + f"#ch-webhook-{hook_id}")
 
@@ -1050,10 +1113,12 @@ def webhook_save(hook_id: int):
     with db.get_conn() as conn:
         w = _hook_or_404(conn, hook_id)
         data, errors = _hook_form(request.form, hook_id, w["hook"])
+        errors += _quiet_error(request.form)
         if errors:
             return channels(submitted={f"webhook-{hook_id}": request.form},
                             open_id=f"webhook-{hook_id}", errors=errors)
         settings.webhook_save(conn, hook_id, data, _actor())
+        _save_channel_quiet(conn, f"webhook-{hook_id}", data["name"], request.form)
         flash(f"Webhook {data['name']!r} saved. The poller uses it {_next_poll(conn)}.", "ok")
     return redirect(url_for("admin.channels", open=f"webhook-{hook_id}") + f"#ch-webhook-{hook_id}")
 
