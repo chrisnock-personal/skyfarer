@@ -80,3 +80,16 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build image
         run: docker build -t skyfarer:test .
+      - name: Every import in the image resolves
+        run: |
+          docker run --rm --entrypoint python skyfarer:test -c '
+          import ast, glob, importlib.util
+          missing = set()
+          for path in glob.glob("*.py"):
+              for node in ast.parse(open(path).read()).body:
+                  names = [a.name for a in node.names] if isinstance(node, ast.Import) else []
+                  if isinstance(node, ast.ImportFrom) and not node.level:
+                      names = [node.module]
+                  missing |= {(path, n) for n in names if not importlib.util.find_spec(n.split(".")[0])}
+          assert not missing, "not in the image: " + str(sorted(missing))
+          '
