@@ -547,6 +547,8 @@ def healthz():
 app.config["CHANNEL_HEALTH"] = fetch_channels
 app.register_blueprint(admin_bp)
 app.register_blueprint(api_bp)
+import calendar_feed  # noqa: E402  (#52: the calendar link, its own token type)
+app.register_blueprint(calendar_feed.bp)
 
 
 def configure_app() -> None:

@@ -410,6 +410,69 @@ class SettingsAndViewer(unittest.TestCase):
         if os.getenv("SHOTS"):
             page.screenshot(path=f"{os.environ['SHOTS']}/overview-{width}.png", full_page=True)
 
+    def test_calendar_feed(self):
+        self._calendar_feed(1100)
+
+    def test_calendar_feed_on_a_phone(self):
+        self._calendar_feed(390)
+
+    def test_calendar_feed_on_a_small_phone(self):
+        self._calendar_feed(360)
+
+    def _calendar_feed(self, width):
+        """#52: create a calendar link (shown once), read it, refuse a wrong link,
+        refuse it at the API, revoke it, and check the Tokens table fits."""
+        expect = self.expect
+        page = self._page()
+        page.set_viewport_size({"width": width, "height": 800})
+        self._sign_in(page, ADMIN_EMAIL)
+
+        def fits(where):
+            overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+            self.assertLessEqual(overflow, 0, f"sideways scroll on {where} at {width}px")
+
+        page.goto("/settings/tokens")
+        page.locator("#t-name").fill("CI")
+        page.get_by_role("button", name="Create token").click()
+        expect(page.locator("#token-value")).to_be_visible()
+        page.goto("/settings/tokens")
+        # The last column of the Tokens table must be on screen, not scrolled away.
+        revoke = page.locator(".tokens-table").get_by_role("button", name="Revoke").first
+        box = revoke.bounding_box()
+        self.assertIsNotNone(box)
+        self.assertLessEqual(box["x"] + box["width"], width, f"Revoke clipped at {width}px")
+        fits("tokens")
+
+        page.locator("#cal-name").fill("Phone")
+        page.get_by_role("button", name="Create feed").click()
+        link = page.locator("#cal-link")
+        expect(link).to_be_visible()
+        url = link.inner_text().strip()
+        self.assertRegex(url, r"/calendar/cal_[A-Za-z0-9_-]+\.ics$")
+        fits("calendar link shown")
+
+        feed = page.request.get(url)
+        self.assertEqual(feed.status, 200)
+        self.assertIn("text/calendar", feed.headers["content-type"])
+        self.assertIn("BEGIN:VCALENDAR", feed.text())
+        self.assertNotIn("sk_live_", feed.text())
+
+        wrong = url.rsplit("/", 1)[0] + "/cal_" + "x" * 43 + ".ics"
+        self.assertEqual(page.request.get(wrong).status, 404)
+        self.assertEqual(page.request.get(url.replace(".ics", "")).status, 404)
+
+        site = url.split("/calendar/")[0]
+        token = url.rsplit("/", 1)[1][:-len(".ics")]
+        api = page.request.get(site + "/api/v1/status", headers={"Authorization": "Bearer " + token})
+        self.assertIn(api.status, (401, 403), "a calendar link must not work as an API token")
+
+        page.goto("/settings/tokens")
+        feed_row = page.locator(".cal-row", has_text="Phone")
+        feed_row.get_by_role("button", name="Revoke").click()
+        expect(page.locator(".cal-row", has_text="Phone").get_by_text("Revoked")).to_be_visible()
+        self.assertEqual(page.request.get(url).status, 404, "a revoked link must stop at once")
+        fits("tokens after revoking")
+
     def test_email_channel(self):
         self._email_channel(1100)
 

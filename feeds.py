@@ -396,6 +396,7 @@ class FeedEntry:
     published_dt: Optional[datetime]
     updated_dt: Optional[datetime]
     is_maintenance: bool = False
+    scheduled_until: Optional[datetime] = None
 
 
 class FeedErrors:
@@ -759,6 +760,7 @@ def statuspage_entry(provider: StatuspageProvider, item: dict,
         is_resolved=status in STATUSPAGE_DONE,
         published_dt=start, updated_dt=last,
         is_maintenance=maintenance,
+        scheduled_until=(iso_dt(item.get("scheduled_until")) if maintenance else None),
     )
 
 

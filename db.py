@@ -69,6 +69,9 @@ ALTER TABLE incidents ADD COLUMN IF NOT EXISTS update_count INTEGER NOT NULL DEF
 -- Planned work rather than a fault (scheduled maintenance).
 ALTER TABLE incidents ADD COLUMN IF NOT EXISTS is_maintenance BOOLEAN NOT NULL DEFAULT FALSE;
 
+-- When planned work is scheduled to end (Statuspage scheduled_until), for a calendar's end time (#52).
+ALTER TABLE incidents ADD COLUMN IF NOT EXISTS scheduled_until TIMESTAMPTZ;
+
 -- Account resources an incident touches, from an optional provider API key.
 -- resource_counts is {region: count}; NULL means no key/snapshot for that
 -- provider, while an empty object means the key was read and found none there.
@@ -194,6 +197,21 @@ CREATE TABLE IF NOT EXISTS api_tokens (
     revoked_at    TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_api_tokens_user ON api_tokens (user_id);
+
+-- Calendar feeds (#52): read-only links for calendar apps, a separate token type.
+-- Only the SHA-256 hash of the token is kept. providers NULL means "the same
+-- providers as the watch list"; otherwise only these providers are shown.
+CREATE TABLE IF NOT EXISTS calendar_feeds (
+    id            SERIAL PRIMARY KEY,
+    user_id       INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name          TEXT NOT NULL,
+    token_hash    TEXT NOT NULL UNIQUE,
+    providers     TEXT[],
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_used_at  TIMESTAMPTZ,
+    revoked_at    TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_calendar_feeds_user ON calendar_feeds (user_id);
 
 -- API throttle: one row per request, pruned as it ages out of the window.
 CREATE TABLE IF NOT EXISTS api_rate_limits (
@@ -337,6 +355,7 @@ def insert_incident(conn, *, guid: str, provider: str, region: str,
                     detected_at: datetime | None = None,
                     resolved_at: datetime | None = None,
                     is_maintenance: bool = False,
+                    scheduled_until: datetime | None = None,
                     resource_counts: dict | None = None,
                     resources_affected: int | None = None,
                     event_words: str | None = None) -> int | None:
@@ -357,15 +376,15 @@ def insert_incident(conn, *, guid: str, provider: str, region: str,
                 (guid, provider, region, title, summary, link,
                  feed_published, feed_updated, state, ticket_id,
                  detected_at, resolved_at, ingested_at, is_maintenance,
-                 resource_counts, resources_affected, event_words)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                 resource_counts, resources_affected, event_words, scheduled_until)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (guid) DO NOTHING
             RETURNING id
         """, (guid, provider, region, title, summary, link,
               feed_published, feed_updated, state, ticket_id,
               detected_at, resolved_at, now, is_maintenance,
               Json(resource_counts) if resource_counts is not None else None,
-              resources_affected, event_words))
+              resources_affected, event_words, scheduled_until))
         row = cur.fetchone()
         return row[0] if row else None
 

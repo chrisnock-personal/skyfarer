@@ -144,7 +144,7 @@ def _record_new(conn, entry: FeedEntry, dry_run: bool) -> None:
         title=entry.title, summary=entry.summary, link=entry.link,
         feed_published=entry.published, feed_updated=entry.updated,
         ticket_id=None, detected_at=entry.published_dt,
-        is_maintenance=entry.is_maintenance,
+        is_maintenance=entry.is_maintenance, scheduled_until=entry.scheduled_until,
         resource_counts=impact["regions"] if impact is not None else None,
         resources_affected=impact["total"] if impact is not None else None,
         event_words=(_join(feeds.aws_event_words(entry.title))

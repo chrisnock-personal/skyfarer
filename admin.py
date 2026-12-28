@@ -1255,13 +1255,16 @@ def webhook_test(hook_id: int):
 # ─── Settings: API tokens ───────────────────────────────────────────────────
 
 @bp.get("/settings/tokens")
-def tokens(new_token: str = "", error: str = ""):
+def tokens(new_token: str = "", error: str = "", new_calendar_link: str = ""):
     with db.get_conn() as conn:
         rows = settings.api_tokens(conn)
         people = settings.users(conn)
+        calendars = settings.calendar_feeds(conn)
     return render_template("settings_tokens.html", tokens=rows, people=people,
                            scopes=api.SCOPES, defaults=api.DEFAULT_SCOPES,
-                           new_token=new_token, error=error)
+                           new_token=new_token, error=error,
+                           calendars=calendars, calendar_providers=feeds.provider_names(),
+                           new_calendar_link=new_calendar_link)
 
 
 @bp.post("/settings/tokens/new")
@@ -1292,6 +1295,31 @@ def token_revoke(token_id: int):
     with db.get_conn() as conn:
         name = settings.revoke_api_token(conn, token_id, _actor())
     flash(f"Revoked {name}.", "ok" if name else "bad")
+    return redirect(url_for("admin.tokens"))
+
+
+@bp.post("/settings/tokens/calendar/new")
+def calendar_new():
+    form = request.form
+    name = form.get("name", "").strip()
+    if not name:
+        return tokens(error="Give the calendar feed a name so you can recognise it later.")
+    if form.get("watching") == "choose":
+        chosen = [p for p in form.getlist("providers") if p in feeds.provider_names()]
+        if not chosen:
+            return tokens(error="Choose at least one provider, or use the same providers as your watch list.")
+    else:
+        chosen = None
+    with db.get_conn() as conn:
+        _, link = settings.create_calendar_feed(conn, g.user["id"], name, chosen, _actor())
+    return tokens(new_calendar_link=url_for("calendar.calendar_feed", name=link + ".ics", _external=True))
+
+
+@bp.post("/settings/tokens/calendar/<int:feed_id>/revoke")
+def calendar_revoke(feed_id: int):
+    with db.get_conn() as conn:
+        name = settings.revoke_calendar_feed(conn, feed_id, _actor())
+    flash(f"Revoked calendar feed {name}. Its link stops working now.", "ok" if name else "bad")
     return redirect(url_for("admin.tokens"))
 
 
