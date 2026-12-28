@@ -193,7 +193,7 @@
   </div>
   {% endfor %}
   {% if pause.held %}
-  <p class="hint">{{ pause.held }} alert{{ 's' if pause.held != 1 }} held back in the last 24 hours. Listed on <a href="{{ url_for('history_page') }}">Incidents</a>, not sent.</p>
+  <p class="hint">{{ pause.held }} alert{{ 's' if pause.held != 1 }} held back from a paused channel in the last 24 hours. Listed on <a href="{{ url_for('history_page') }}">Incidents</a>.</p>
   {% endif %}
   <p class="hint">For quiet hours on one alert channel or webhook only, use its Edit button. Endings still reach a channel that heard the opening.</p>
 </section>
