@@ -9,8 +9,8 @@
 
 **Skyfarer** keeps watch over the clouds you run on. It polls the public status
 pages of AWS, Azure, Google Cloud, OVHcloud, DigitalOcean, Hetzner, Linode,
-Cloudflare and Scaleway for incidents and maintenance in the regions you care
-about. It raises Zendesk, ServiceNow, Jira Service Management, Freshdesk or
+Cloudflare, Scaleway, GitHub, Atlassian, Discord, Render and Netlify for
+incidents and maintenance in the regions or components you care about. It raises Zendesk, ServiceNow, Jira Service Management, Freshdesk or
 Freshservice tickets and sends Pushover, PagerDuty, Microsoft Teams, email, SNMP trap and webhook
 notifications, keeps the tickets up to date as the provider posts, then
 follows up when the provider marks the incident clear. With an optional
@@ -311,7 +311,7 @@ Secret changes are recorded as "replaced" or "removed", never with the value.
 |--------|------|-------|
 | id | serial | PK |
 | guid | text | unique -the RSS entry ID (for AWS, the entry that opened the incident) |
-| provider | text | AWS, Azure, GCP, OVH, DigitalOcean, Linode, Cloudflare, Scaleway or Hetzner |
+| provider | text | AWS, Azure, GCP, OVH, DigitalOcean, Linode, Cloudflare, Scaleway, GitHub, Atlassian, Discord, Render, Netlify or Hetzner |
 | region | text | matched region(s) |
 | title | text | feed entry title (for AWS and Azure, the newest update's) |
 | summary | text | cleaned description (for AWS and Azure, the newest update's) |
@@ -460,7 +460,7 @@ update such as "power has not yet been restored" leaves the incident open.
   when nothing is listed for its regions any more. That check needs a good
   read of the feed: a failed fetch closes nothing.
 - **Google Cloud**: the incident has an `end` time.
-- **DigitalOcean, Linode, Cloudflare, Scaleway** (Statuspage JSON API): the
+- **DigitalOcean, Linode, Cloudflare, Scaleway, GitHub, Atlassian, Discord, Render, Netlify** (Statuspage JSON API): the
   incident's status is `resolved` or `postmortem`, or a maintenance's is
   `completed`.
 - **Hetzner**: the newest update is labelled `Resolved` or `Completed`, or the
@@ -688,7 +688,9 @@ database at all:
    against each incident's affected components and its title: `LON1` or
    `Global` on DigitalOcean, `GB-LON` or `Linode.com` on Linode, airport
    codes such as `LHR` on Cloudflare, `fr-par` (which also matches
-   `fr-par-1`) on Scaleway. Hetzner's `HETZNER_REGIONS` takes locations
+   `fr-par-1`) on Scaleway. GitHub, Atlassian, Discord, Render and Netlify
+   (`<NAME>_REGIONS`) are read the same way: component names, title words or `*`
+   (Atlassian names no components). Hetzner's `HETZNER_REGIONS` takes locations
    (`FSN1`, `NBG1`, `HEL1`, `ASH`), matched against each notice's title,
    category and text; many Hetzner notices name no location, so add the
    categories `Network` or `General`, or `*`, to catch those.

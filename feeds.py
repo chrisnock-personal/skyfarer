@@ -145,6 +145,11 @@ STATUSPAGE_PROVIDERS = (
     StatuspageProvider("Linode", "LINODE", "https://status.linode.com"),
     StatuspageProvider("Cloudflare", "CLOUDFLARE", "https://www.cloudflarestatus.com"),
     StatuspageProvider("Scaleway", "SCALEWAY", "https://status.scaleway.com"),
+    StatuspageProvider("GitHub", "GITHUB", "https://www.githubstatus.com"),
+    StatuspageProvider("Atlassian", "ATLASSIAN", "https://status.atlassian.com"),
+    StatuspageProvider("Discord", "DISCORD", "https://discordstatus.com"),
+    StatuspageProvider("Render", "RENDER", "https://status.render.com"),
+    StatuspageProvider("Netlify", "NETLIFY", "https://www.netlifystatus.com"),
 )
 
 
