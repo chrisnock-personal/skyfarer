@@ -12,7 +12,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY poller.py feeds.py db.py dashboard.py history.py notifiers.py providers.py retention.py settings.py admin.py api.py api_errors.py oidc.py cli.py skyfarer_mcp.py wsgi.py tls.py quiet.py gunicorn.conf.py entrypoint.sh ./
+COPY poller.py feeds.py db.py dashboard.py history.py notifiers.py providers.py retention.py settings.py admin.py api.py api_errors.py oidc.py cli.py skyfarer_mcp.py wsgi.py tls.py quiet.py custom_feeds.py gunicorn.conf.py entrypoint.sh ./
 COPY docs/openapi.json docs/openapi.json
 COPY templates/ templates/
 COPY static/ static/

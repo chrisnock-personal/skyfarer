@@ -227,6 +227,17 @@ CREATE TABLE IF NOT EXISTS held_alerts (
     held_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Status feeds an admin added by address. `selected` is ["*"] for everything.
+CREATE TABLE IF NOT EXISTS status_feeds (
+    id              SERIAL PRIMARY KEY,
+    name            TEXT NOT NULL UNIQUE,
+    url             TEXT NOT NULL UNIQUE,
+    enabled         BOOLEAN NOT NULL DEFAULT TRUE,
+    components      JSONB NOT NULL DEFAULT '[]',
+    selected        JSONB NOT NULL DEFAULT '["*"]',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Who changed what. Secret values are never written here.
 CREATE TABLE IF NOT EXISTS settings_log (
     id              SERIAL PRIMARY KEY,

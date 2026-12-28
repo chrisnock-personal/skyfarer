@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import json
 import logging
 import os
 import re
@@ -29,7 +30,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import feedparser
 import requests
@@ -139,6 +140,84 @@ class StatuspageProvider:
     def base_url(self) -> str:
         return os.getenv(f"{self.env}_STATUS_URL", self.default_url).rstrip("/")
 
+    @property
+    def guid_prefix(self) -> str:
+        return self.name.lower()
+
+    def get_json(self, url: str, errors: FeedErrors):
+        return _get_json(self.name, url, errors)
+
+    def match(self, components: list[str], title: str) -> list[str]:
+        return _match_regions(self.regions, " | ".join([title, *components]))
+
+
+@dataclass(frozen=True)
+class CustomFeed(StatuspageProvider):
+    """A status page an admin added by address (see custom_feeds.py). Its
+    components are picked from the feed's own list, so they match exactly."""
+    feed_id: int = 0
+    enabled: bool = True
+    selected: tuple = ("*",)
+
+    @property
+    def regions(self) -> list[str]:
+        return list(self.selected) if self.enabled else []
+
+    @property
+    def base_url(self) -> str:
+        return self.default_url
+
+    @property
+    def guid_prefix(self) -> str:
+        return f"feed{self.feed_id}"
+
+    def get_json(self, url: str, errors: FeedErrors):
+        try:
+            return fetch_https_json(url)
+        except FeedProblem as exc:
+            errors.add(self.name, str(exc).rstrip("."))
+        return None
+
+    def match(self, components: list[str], title: str) -> list[str]:
+        if "*" in self.regions:
+            return ["all"]
+        return [r for r in self.regions
+                if r in components or region_pattern(r).search(title)]
+
+
+class FeedProblem(Exception):
+    """Why an added feed couldn't be read, in words."""
+
+
+FEED_BYTES_LIMIT = 5 * 1024 * 1024
+
+
+def fetch_https_json(url: str):
+    """GET JSON from an address somebody typed: https only, including after a
+    redirect, and no more than FEED_BYTES_LIMIT."""
+    try:
+        for _ in range(4):
+            if urlsplit(url).scheme != "https":
+                raise FeedProblem("The address redirects away from https.")
+            with requests.get(url, timeout=10, headers={"User-Agent": "skyfarer"},
+                              allow_redirects=False, stream=True) as resp:
+                if resp.is_redirect:
+                    url = urljoin(url, resp.headers["Location"])
+                    continue
+                if resp.status_code != 200:
+                    raise FeedProblem(f"No feed at this address (HTTP {resp.status_code}).")
+                body = b""
+                for chunk in resp.iter_content(65536):
+                    body += chunk
+                    if len(body) > FEED_BYTES_LIMIT:
+                        raise FeedProblem("The feed is too large to read.")
+            return json.loads(body)
+        raise FeedProblem("The address redirects too many times.")
+    except requests.RequestException as exc:
+        raise FeedProblem(f"No feed at this address ({type(exc).__name__}).") from None
+    except ValueError:
+        raise FeedProblem("That address answers, but not with a status feed.") from None
+
 
 STATUSPAGE_PROVIDERS = (
     StatuspageProvider("DigitalOcean", "DIGITALOCEAN", "https://status.digitalocean.com"),
@@ -153,6 +232,24 @@ STATUSPAGE_PROVIDERS = (
 )
 
 
+# The feeds an admin added, as settings.apply() last read them.
+CUSTOM: tuple = ()
+
+
+def set_custom(found) -> None:
+    global CUSTOM
+    CUSTOM = tuple(found)
+
+
+def statuspage_providers() -> tuple:
+    return (*STATUSPAGE_PROVIDERS, *CUSTOM)
+
+
+def provider_names() -> tuple:
+    """Every provider, built in and added, in display order."""
+    return (*PROVIDER_NAMES, *(f.name for f in CUSTOM))
+
+
 def watched_regions(discovered: Optional[dict[str, dict]] = None) -> dict[str, list[str]]:
     """Every provider and the regions watched on it, in display order. A
     provider with no regions is switched off. `discovered` lets a process that
@@ -164,6 +261,8 @@ def watched_regions(discovered: Optional[dict[str, dict]] = None) -> dict[str, l
     for p in STATUSPAGE_PROVIDERS:
         regions[p.name] = p.regions
     regions["Hetzner"] = HETZNER_REGIONS
+    for p in CUSTOM:
+        regions[p.name] = p.regions
     extra = DISCOVERED_REGIONS if discovered is None else discovered
     for name, counts in extra.items():
         if name in regions:
@@ -629,7 +728,7 @@ def statuspage_entry(provider: StatuspageProvider, item: dict,
     to list every product the provider has."""
     components = [c.get("name", "") for c in item.get("components") or []]
     title = item.get("name") or "(no title)"
-    matched = _match_regions(provider.regions, " | ".join([title, *components]))
+    matched = provider.match(components, title)
     if not matched:
         return None
 
@@ -653,7 +752,7 @@ def statuspage_entry(provider: StatuspageProvider, item: dict,
     link = f"{provider.base_url}/incidents/{item.get('id', '')}"
     return FeedEntry(
         provider=provider.name, region=", ".join(matched),
-        guid=f"{provider.name.lower()}:{item.get('id')}",
+        guid=f"{provider.guid_prefix}:{item.get('id')}",
         title=title, summary=summary,
         link=safe_link(link, provider.base_url),
         published=fmt_dt(start), updated=fmt_dt(last),
@@ -673,7 +772,7 @@ def fetch_statuspage_entries(provider: StatuspageProvider,
             ("scheduled-maintenances.json", "scheduled_maintenances", True)):
         url = f"{provider.base_url}/api/v2/{path}"
         log.info("Polling %s  %s", provider.name, url)
-        data = _get_json(provider.name, url, errors)
+        data = provider.get_json(url, errors)
         if not isinstance(data, dict):
             continue
         for item in data.get(key) or []:

@@ -400,7 +400,7 @@ def index():
     to_date = request.args.get("to", "").strip()
 
     state = state if state in VALID_STATES else "open"
-    provider = provider if provider in ("all", *feeds.PROVIDER_NAMES) else "all"
+    provider = provider if provider in ("all", *feeds.provider_names()) else "all"
     range_key = range_key if range_key in VALID_RANGES else "all"
     start, end = compute_range(range_key, from_date, to_date)
 
@@ -474,7 +474,7 @@ def history_context(range_key="quarter", from_date="", to_date="",
     # Include regions found through account keys, as the Providers cards do.
     watched = feeds.watched_regions(_provider_resources())
     provider_names = list(dict.fromkeys(
-        [*feeds.PROVIDER_NAMES, *watched, *(r["provider"] for r in rows)]))
+        [*feeds.provider_names(), *watched, *(r["provider"] for r in rows)]))
     region_names = sorted({r.strip() for regions in watched.values() for r in regions}
                           | {r.strip() for row in rows
                              for r in (row["region"] or "").split(",") if r.strip()})

@@ -6,6 +6,7 @@ Needs Playwright with Chromium, and SKYFARER_TEST_DATABASE_URL pointing at a
 Postgres server whose user may create databases. Without them the tests are
 skipped; with SKYFARER_REQUIRE_BROWSER=1 they fail instead.
 Run with: python -m unittest tests.test_browser_settings"""
+import json
 import os
 import re
 import shutil
@@ -14,9 +15,11 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, urlunsplit
 from urllib.request import urlopen
 
@@ -39,6 +42,45 @@ def _unavailable(reason):
     if os.getenv("SKYFARER_REQUIRE_BROWSER") == "1":
         raise AssertionError(reason)
     raise unittest.SkipTest(reason)
+
+
+def _sample_feed():
+    stamp = "2026-01-01T00:00:00Z"
+    return {
+        "/api/v2/incidents.json": {"page": {"name": "Example Cloud"}, "incidents": [{
+            "id": "sample1", "name": "Sample API errors", "status": "investigating",
+            "created_at": stamp, "updated_at": stamp, "components": [{"name": "API"}],
+            "incident_updates": [{"body": "Sample update."}]}]},
+        "/api/v2/components.json": {"components": [
+            {"name": "API"}, {"name": "Dashboard"},
+            {"name": "A sample component with a long name that has to wrap on a phone"}]},
+        "/api/v2/scheduled-maintenances.json": {"scheduled_maintenances": []},
+    }
+
+
+def _start_feed(work):
+    """A sample status page over HTTPS: (server, its address, its certificate)."""
+    cert, key = os.path.join(work, "feed.crt"), os.path.join(work, "feed.key")
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                    "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+                    "-keyout", key, "-out", cert], check=True, capture_output=True)
+
+    class Feed(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = _sample_feed().get(self.path)
+            self.send_response(200 if body else 404)
+            self.end_headers()
+            self.wfile.write(json.dumps(body).encode())
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Feed)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"https://127.0.0.1:{server.server_port}", cert
 
 
 def _free_port():
@@ -91,6 +133,12 @@ class SettingsAndViewer(unittest.TestCase):
             SKYFARER_BOOTSTRAP_ADMIN_PASSWORD=PASSWORD,
             DASHBOARD_PORT=str(port),
         )
+        if "added_feed" in self._testMethodName:
+            feed, self.feed_url, cert = _start_feed(work)
+            self.addCleanup(feed.server_close)
+            self.addCleanup(feed.shutdown)
+            env["REQUESTS_CA_BUNDLE"] = cert  # so the app trusts the sample page
+        self.env = env
         log_path = os.path.join(work, "dashboard.log")
         with open(log_path, "wb") as log:
             server = subprocess.Popen([sys.executable, "dashboard.py"], cwd=ROOT, env=env,
@@ -155,6 +203,90 @@ class SettingsAndViewer(unittest.TestCase):
 
     def _saved(self, page):
         self.expect(page.get_by_text(re.compile(r"Saved \d+ changes?\.")).first).to_be_visible()
+
+    def test_added_feed(self):
+        self._added_feed(1100)
+
+    def test_added_feed_on_a_phone(self):
+        self._added_feed(390)
+
+    def test_added_feed_on_a_small_phone(self):
+        self._added_feed(360)
+
+    def _poll_added_feeds(self):
+        """One real poll, of the added feeds only: nothing goes to the internet."""
+        code = ("import feeds, poller, providers, settings\n"
+                "settings.apply()\n"
+                "providers.discover = lambda: ({}, {}, set())\n"
+                "poller.fetch_all = lambda errors: ([e for f in feeds.CUSTOM "
+                "for e in feeds.fetch_statuspage_entries(f, errors)], None, None)\n"
+                "poller.poll_once()\n")
+        done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env,
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr[-3000:])
+
+    def _fits(self, page, width, name):
+        overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+        self.assertLessEqual(overflow, 0, f"sideways scroll at {width}px")
+        if os.getenv("SHOTS"):
+            page.screenshot(path=os.path.join(os.environ["SHOTS"], f"{name}-{width}.png"),
+                            full_page=True)
+
+    def _added_feed(self, width):
+        expect = self.expect
+        page = self._page()
+        page.set_viewport_size({"width": width, "height": 800})
+        self._sign_in(page, ADMIN_EMAIL)
+        self._open(page, "providers")
+
+        adding = page.get_by_role("region", name="Add a provider")
+        result = adding.get_by_role("status")
+        adding.get_by_label("Feed address").fill(f"{self.feed_url}/nothing-here")
+        adding.get_by_label("Feed address").press("Tab")
+        expect(result).to_contain_text("No feed at this address")
+        adding.get_by_label("Feed address").fill(f"{self.feed_url}/api/v2/status.json")
+        adding.get_by_label("Feed address").press("Tab")
+        expect(result).to_have_text("Feed found")
+        # Typing a new address isn't a change to save.
+        expect(page.locator("[data-savebar]")).not_to_contain_text("Unsaved")
+        self._fits(page, width, "adding")
+        adding.get_by_role("button", name="Add", exact=True).click()
+        expect(page.get_by_text("Example Cloud added")).to_be_visible()
+
+        card = page.get_by_role("region", name="Example Cloud", exact=True)
+        expect(card.get_by_text("Not read yet")).to_be_visible()
+        expect(card.get_by_role("checkbox", name="API", exact=True)).to_be_checked()
+        card.get_by_text("Dashboard", exact=True).click()
+        card.get_by_label("Name", exact=True).fill("Sample Cloud")
+        self._click(page, "Save changes")
+        self._saved(page)
+        card = page.get_by_role("region", name="Sample Cloud", exact=True)
+        expect(card.get_by_role("checkbox", name="Dashboard")).not_to_be_checked()
+        expect(card.get_by_role("checkbox", name="API", exact=True)).to_be_checked()
+
+        self._poll_added_feeds()
+        self._open(page, "providers")
+        expect(card.get_by_text("Feed OK")).to_be_visible()
+        self._fits(page, width, "added")
+        page.goto("/")
+        expect(page.get_by_text("Sample API errors").first).to_be_visible()
+        self._fits(page, width, "dashboard")
+
+        # A rename takes the open incident with it.
+        self._open(page, "providers")
+        card.get_by_label("Name", exact=True).fill("Demo Cloud")
+        self._click(page, "Save changes")
+        self._saved(page)
+        page.goto("/?provider=Demo+Cloud")
+        expect(page.get_by_text("Sample API errors").first).to_be_visible()
+
+        self._open(page, "providers")
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.get_by_role("region", name="Demo Cloud", exact=True) \
+            .get_by_role("button", name="Remove").click()
+        expect(page.get_by_text("Demo Cloud removed.")).to_be_visible()
+        expect(page.get_by_role("region", name="Demo Cloud", exact=True)).to_have_count(0)
+        self._fits(page, width, "removed")
 
     def test_quiet_hours_and_mute(self):
         self._quiet_hours_and_mute(1100)

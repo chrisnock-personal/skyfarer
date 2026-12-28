@@ -34,7 +34,8 @@ class Applying(unittest.TestCase):
     def apply(self, values, hooks=()):
         rows = [{"id": h.id, "enabled": True, "hook": h} for h in hooks]
         with mock.patch.object(settings, "load", side_effect=lambda conn, unreadable=None: dict(values)), \
-                mock.patch.object(settings, "webhooks", return_value=rows):
+                mock.patch.object(settings, "webhooks", return_value=rows), \
+                mock.patch.object(settings.custom_feeds, "load", return_value=()):
             settings.apply(conn=object())
 
     def test_stored_values_reach_feeds_and_notifiers(self):
