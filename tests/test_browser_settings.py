@@ -155,6 +155,34 @@ class SettingsAndViewer(unittest.TestCase):
     def _saved(self, page):
         self.expect(page.get_by_text(re.compile(r"Saved \d+ changes?\.")).first).to_be_visible()
 
+    def test_quiet_hours_and_mute(self):
+        expect = self.expect
+        for width in (1100, 390):
+            page = self._page()
+            page.set_viewport_size({"width": width, "height": 800})
+            self._sign_in(page, ADMIN_EMAIL)
+            self._open(page, "channels")
+            card = page.get_by_role("region", name="Pause paging")
+            card.get_by_label("Quiet from").fill("00:00")
+            card.get_by_label("Quiet to").fill("23:59")
+            card.get_by_role("button", name="Save").click()
+            expect(page.get_by_text("Quiet hours saved.")).to_be_visible()
+            expect(card.get_by_label("Quiet from")).to_have_value("00:00")
+            expect(card.get_by_text("Active now")).to_be_visible()
+
+            card.get_by_label("Provider to mute").select_option("DigitalOcean")
+            card.get_by_role("button", name="Mute", exact=True).click()
+            expect(card.get_by_text("DigitalOcean is muted until")).to_be_visible()
+            card.get_by_role("button", name="Unmute DigitalOcean").click()
+            expect(card.get_by_text("DigitalOcean is muted until")).to_have_count(0)
+
+            card.get_by_label("Quiet from").fill("")
+            card.get_by_label("Quiet to").fill("")
+            card.get_by_role("button", name="Save").click()
+            expect(card.get_by_text("Active now")).to_have_count(0)
+            overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+            self.assertLessEqual(overflow, 0, f"sideways scroll at {width}px")
+
     def test_admin_saves_on_every_settings_page(self):
         expect = self.expect
         page = self._page()

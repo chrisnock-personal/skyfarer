@@ -633,6 +633,7 @@ class Webhook(unittest.TestCase):
             with mock.patch.object(notifiers, "WEBHOOKS", [hook]), \
                     mock.patch.object(notifiers, "enabled_channels", return_value=[hook.channel, "teams"]), \
                     mock.patch.object(notifiers.db, "was_notified", return_value=True), \
+                    mock.patch.object(notifiers.db, "pause_settings", return_value={}), \
                     mock.patch.object(notifiers.db, "add_notification") as add:
                 notifiers.enqueue(None, 7, event, dict(NOTICE))
             return {c.kwargs["channel"] for c in add.call_args_list}
@@ -656,6 +657,7 @@ class Enqueue(unittest.TestCase):
                 "zendesk", "servicenow", "pushover", "pagerduty", "teams", "snmp"]), \
                 mock.patch.object(notifiers, "NOTIFY_EVENTS", list(events)), \
                 mock.patch.object(notifiers.db, "was_notified", return_value=notified), \
+                mock.patch.object(notifiers.db, "pause_settings", return_value={}), \
                 mock.patch.object(notifiers.db, "add_notification") as add:
             notifiers.enqueue(None, 7, event, dict(NOTICE), alert=alert)
         return {call.kwargs["channel"] for call in add.call_args_list}

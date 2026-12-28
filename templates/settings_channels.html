@@ -136,6 +136,51 @@
   <div class="actions"><span></span><button type="submit" class="btn primary">Save rules</button></div>
 </form>
 
+<section class="card pad" id="pause" aria-labelledby="pause-h">
+  <h2 id="pause-h">Pause paging</h2>
+  <form class="pause-row" method="post" action="{{ url_for('admin.channel_quiet') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="tz" data-tz>
+    <div class="pause-label"><strong>Quiet hours</strong><span>Tickets still record · {{ pause.tz }}</span></div>
+    <div class="pause-fields">
+      <input class="input short" type="time" name="from" value="{{ pause['from'] }}" aria-label="Quiet from">
+      <span>to</span>
+      <input class="input short" type="time" name="to" value="{{ pause.to }}" aria-label="Quiet to">
+    </div>
+    <div class="pause-end">
+      {% if pause.active %}<span class="badge pending">Active now</span>{% endif %}
+      <button type="submit" class="btn">Save</button>
+    </div>
+  </form>
+  <form class="pause-row" method="post" action="{{ url_for('admin.channel_mute') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="tz" data-tz>
+    <div class="pause-label"><strong>Mute provider</strong><span>Until the time you choose</span></div>
+    <div class="pause-fields">
+      <select name="provider" aria-label="Provider to mute">
+        {% for p in pause.providers %}<option>{{ p }}</option>{% endfor %}
+      </select>
+      <input class="input short" type="time" name="until" value="18:00" required aria-label="Mute until">
+    </div>
+    <div class="pause-end"><button type="submit" class="btn">Mute</button></div>
+  </form>
+  {% for m in pause.muted %}
+  <form class="pause-muted" method="post" action="{{ url_for('admin.channel_mute') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="provider" value="{{ m.provider }}">
+    <span>{{ m.provider }} is muted until {{ m.until }}</span>
+    <button type="submit" class="btn small" name="unmute" value="1" aria-label="Unmute {{ m.provider }}">Unmute</button>
+  </form>
+  {% endfor %}
+  {% if pause.held %}
+  <p class="hint">{{ pause.held }} alert{{ 's' if pause.held != 1 }} held back in the last 24 hours. Listed on <a href="{{ url_for('history_page') }}">Incidents</a>, not sent.</p>
+  {% endif %}
+  <p class="hint">Endings still reach a channel that heard the opening.</p>
+</section>
+<script>
+  document.querySelectorAll('[data-tz]').forEach(function (i) { i.value = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; });
+</script>
+
 {% for g in groups %}
 <section style="display: flex; flex-direction: column; gap: 12px" aria-labelledby="grp-{{ g.id }}">
   <div class="group-head">
