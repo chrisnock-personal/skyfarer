@@ -119,6 +119,7 @@ class BrowserBase(unittest.TestCase):
             mock.patch.object(db, "login_failures", return_value=0),
             mock.patch.object(db, "login_failed", return_value=None),
             mock.patch.object(db, "login_succeeded", return_value=None),
+            mock.patch.object(db, "held_alert_count", return_value=0),
             mock.patch.object(settings, "apply", side_effect=lambda *a, **k: dict(self.store)),
             mock.patch.object(settings, "load", side_effect=lambda *a, **k: dict(self.store)),
             mock.patch.object(settings, "save", side_effect=self._save),
