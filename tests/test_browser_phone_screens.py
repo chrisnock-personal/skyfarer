@@ -1,7 +1,8 @@
 """Real-browser layout checks at phone widths (360 and 390 px) and at desktop
 (1280 px) for the screens that had only desktop browser coverage: sign-in,
-first-run setup, the dashboard, History, and the Settings pages for SLA,
-single sign-on, TLS, API tokens and users. Each page must load without
+first-run setup, the dashboard, History, the Settings pages for SLA,
+single sign-on, TLS, API tokens, users, channels and providers, and the
+expired welcome link. Each page must load without
 JavaScript errors, show its main content, and not scroll sideways.
 
 Uses the in-memory harness from test_browser_screens, so no Postgres is needed.
@@ -24,6 +25,8 @@ SETTINGS_HEADINGS = {
     "tls": "TLS certificate",
     "tokens": "API tokens",
     "users": "Users and access",
+    "channels": "Channels",
+    "providers": "Providers and regions",
 }
 
 
@@ -99,6 +102,21 @@ class SignedInScreensLayout(_Layout):
                     expect(page.get_by_role("heading", level=1)).to_have_text(heading)
                     self._no_sideways_scroll(page)
                     self.assertNoPageErrors()
+
+
+class ExpiredWelcomeLayout(_Layout):
+    user_count_value = 1
+
+    def test_expired_welcome_link_fits(self):
+        from playwright.sync_api import expect
+        for width in WIDTHS:
+            with self.subTest(width=width):
+                page = self._at(width, signed_in=False)
+                response = page.goto(f"{self.base}/welcome/not-a-real-link")
+                self.assertEqual(response.status, 404)
+                expect(page.get_by_role("heading", level=1)).to_have_text("This link has expired")
+                self._no_sideways_scroll(page)
+                self.assertNoPageErrors()
 
 
 if __name__ == "__main__":
