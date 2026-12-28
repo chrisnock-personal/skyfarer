@@ -9,7 +9,7 @@ compatibility: A running Skyfarer instance, its skyfarer-mcp server or skyfarer 
 
 [Skyfarer](https://github.com/chrisnock-personal/skyfarer) polls the public
 status pages of AWS, Azure, Google Cloud, OVHcloud, DigitalOcean, Hetzner,
-Linode, Cloudflare and Scaleway for the regions a team runs in. It raises and
+Linode, Cloudflare, Scaleway, GitHub, Atlassian, Discord, Render and Netlify for the regions a team runs in. It raises and
 updates tickets, sends alerts, and keeps incident and SLA history in
 Postgres. This skill helps an agent use what Skyfarer has already collected,
 instead of reading the raw feeds again.
@@ -65,7 +65,8 @@ and an API token:
 Lists are newest first, 50 rows by default (200 max), and return
 `next_cursor` for the next page. Provider names are as Skyfarer shows them
 (`AWS`, `Azure`, `GCP`, `OVH`, `DigitalOcean`, `Linode`, `Cloudflare`,
-`Scaleway`, `Hetzner`); region codes as configured (`eu-west-2`, `UK South`,
+`Scaleway`, `GitHub`, `Atlassian`, `Discord`, `Render`, `Netlify`,
+`Hetzner`); region codes as configured (`eu-west-2`, `UK South`,
 `GRA`, `FSN1`).
 
 For a scripted gate, `skyfarer incidents list --fail-on-open` exits `7` while

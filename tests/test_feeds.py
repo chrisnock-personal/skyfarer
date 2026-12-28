@@ -170,6 +170,58 @@ class Statuspage(unittest.TestCase):
         self.assertEqual(errors.summary(), "DigitalOcean: HTTP 503")
 
 
+class NewStatuspageProviders(unittest.TestCase):
+    """The same reader, matched on components, titles or * ."""
+
+    def provider(self, name):
+        return next(p for p in feeds.STATUSPAGE_PROVIDERS if p.name == name)
+
+    def entry(self, name, regions, item, maintenance=False):
+        with _env(**{f"{name.upper()}_REGIONS": regions}):
+            return feeds.statuspage_entry(self.provider(name), item, maintenance=maintenance)
+
+    ITEM = {"id": "abc123", "name": "Degraded performance", "status": "investigating",
+            "created_at": "2026-12-01T10:00:00Z", "updated_at": "2026-12-01T10:05:00Z",
+            "components": [{"name": "Actions"}, {"name": "Pages"}],
+            "incident_updates": [{"status": "investigating", "body": "Looking into it."}]}
+
+    def test_component_filter(self):
+        entry = self.entry("GitHub", "Actions", self.ITEM)
+        self.assertEqual((entry.provider, entry.region, entry.guid),
+                         ("GitHub", "Actions", "github:abc123"))
+        self.assertEqual(entry.link, "https://www.githubstatus.com/incidents/abc123")
+        self.assertIsNone(self.entry("GitHub", "Copilot", self.ITEM))
+        self.assertIsNone(self.entry("GitHub", "", self.ITEM))
+
+    def test_star_and_title_words_work_without_components(self):
+        item = dict(self.ITEM, name="Jira is slow", components=[])
+        self.assertEqual(self.entry("Atlassian", "Jira", item).region, "Jira")
+        self.assertIsNotNone(self.entry("Atlassian", "*", item))
+
+    def test_maintenance(self):
+        item = dict(self.ITEM, status="scheduled", scheduled_for="2026-12-03T01:00:00Z")
+        entry = self.entry("Netlify", "*", item, maintenance=True)
+        self.assertTrue(entry.is_maintenance)
+        self.assertFalse(entry.is_resolved)
+
+    def test_each_is_read_from_its_own_address(self):
+        for name, host in (("GitHub", "www.githubstatus.com"), ("Atlassian", "status.atlassian.com"),
+                           ("Discord", "discordstatus.com"), ("Render", "status.render.com"),
+                           ("Netlify", "www.netlifystatus.com")):
+            seen, errors = [], feeds.FeedErrors()
+
+            def fake_get(provider, url, errs):
+                seen.append(url)
+                errs.add(provider, "HTTP 503")
+
+            with self.subTest(name), _env(**{f"{name.upper()}_REGIONS": "*"}), \
+                    mock.patch.object(feeds, "_get_json", fake_get):
+                self.assertEqual(feeds.fetch_statuspage_entries(self.provider(name), errors), [])
+                self.assertEqual(seen, [f"https://{host}/api/v2/incidents.json",
+                                        f"https://{host}/api/v2/scheduled-maintenances.json"])
+                self.assertIn(f"{name}: HTTP 503", errors.summary())
+
+
 class Hetzner(unittest.TestCase):
     def fetch(self, regions):
         parsed = feedparser.parse(HETZNER_ATOM)
@@ -225,7 +277,7 @@ class Providers(unittest.TestCase):
         self.assertEqual(
             list(feeds.PROVIDER_NAMES),
             ["AWS", "Azure", "GCP", "OVH", "DigitalOcean", "Linode", "Cloudflare",
-             "Scaleway", "Hetzner"])
+             "Scaleway", "GitHub", "Atlassian", "Discord", "Render", "Netlify", "Hetzner"])
 
 
 if __name__ == "__main__":

@@ -240,6 +240,44 @@ class SettingsAndViewer(unittest.TestCase):
         expect(page.locator("#ch-zendesk").get_by_role("button", name="Save", exact=True)).to_be_visible()
         expect(page.locator("#ch-zendesk").get_by_label("Channel quiet from")).to_have_count(0)
 
+    def test_new_status_page_providers(self):
+        self._new_providers(1100)
+
+    def test_new_status_page_providers_on_a_phone(self):
+        self._new_providers(390)
+
+    def test_new_status_page_providers_on_a_small_phone(self):
+        self._new_providers(360)
+
+    def _new_providers(self, width):
+        expect = self.expect
+        page = self._page()
+        page.set_viewport_size({"width": width, "height": 800})
+        self._sign_in(page, ADMIN_EMAIL)
+
+        def fits(where):
+            overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+            self.assertLessEqual(overflow, 0, f"sideways scroll on {where} at {width}px")
+
+        page.goto("/settings/providers")
+        for name in ("GitHub", "Atlassian", "Discord", "Render", "Netlify"):
+            expect(page.locator(f"#p-{name.upper()}_REGIONS")).to_have_text(name)
+        fits("providers")
+        card = page.locator("section.provider-card", has=page.locator("#p-GITHUB_REGIONS"))
+        card.locator("[data-sugg='Actions']").click()
+        card.get_by_label("Add a region to GitHub").fill("Pages")
+        card.get_by_role("button", name="Add", exact=True).click()
+        self._click(page, "Save changes")
+        self._saved(page)
+        expect(card.locator("input[data-store]")).to_have_value("Actions,Pages")
+        if os.getenv("SHOTS"):
+            card.screenshot(path=f"{os.environ['SHOTS']}/github-{width}.png")
+        page.goto("/")
+        expect(page.get_by_text("GitHub").first).to_be_attached()
+        fits("overview")
+        if os.getenv("SHOTS"):
+            page.screenshot(path=f"{os.environ['SHOTS']}/overview-{width}.png", full_page=True)
+
     def test_admin_saves_on_every_settings_page(self):
         expect = self.expect
         page = self._page()

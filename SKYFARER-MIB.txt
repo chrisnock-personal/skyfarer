@@ -27,7 +27,8 @@ sfProvider OBJECT-TYPE
     MAX-ACCESS  accessible-for-notify
     STATUS      current
     DESCRIPTION "The cloud provider: AWS, Azure, GCP, OVH, DigitalOcean,
-                 Hetzner, Linode, Cloudflare or Scaleway."
+                 Hetzner, Linode, Cloudflare, Scaleway, GitHub,
+                 Atlassian, Discord, Render or Netlify."
     ::= { sfObjects 1 }
 
 sfRegion OBJECT-TYPE
