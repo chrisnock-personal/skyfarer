@@ -400,6 +400,10 @@ def _seed_discovery() -> None:
         log.warning("Couldn't load the last account read: %s", exc)
 
 
+# Entry IDs from the last poll if every feed was read (see retention.cull).
+_last_feed_guids: set[str] | None = None
+
+
 def poll_once(dry_run: bool = False) -> tuple[int, int]:
     """Run one poll cycle. Returns (incidents_created, incidents_resolved)."""
     errors = feeds.FeedErrors()
@@ -410,7 +414,10 @@ def poll_once(dry_run: bool = False) -> tuple[int, int]:
     # Account regions are watched alongside the configured ones for this
     # cycle. settings.apply() resets them before the next one.
     feeds.apply_discovered(discovered)
+    global _last_feed_guids
     all_entries, azure_listed, hetzner_listed = fetch_all(errors)
+    # For retention: only a complete read says which incidents are still listed.
+    _last_feed_guids = None if errors.errors else {e.guid for e in all_entries}
     parts = {f: custom_feeds.components(f.base_url) for f in feeds.CUSTOM if f.regions}
     created = 0
     resolved = 0
@@ -542,7 +549,7 @@ def main() -> None:
     while True:
         try:
             if culls.due():
-                retention.run(db.get_conn)  # poll_log, notifications, resolved incidents
+                retention.run(db.get_conn, feed_guids=_last_feed_guids)  # poll_log, notifications, resolved incidents
             if not first:
                 # Changes made in the dashboard since the last poll.
                 before = _snapshot()

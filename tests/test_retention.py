@@ -83,8 +83,8 @@ class RetentionTest(unittest.TestCase):
             c.execute(f"SELECT count(*) FROM {table}")
             return c.fetchone()[0]
 
-    def cull(self):
-        out = retention.cull(self.conn)
+    def cull(self, feed_guids=frozenset()):
+        out = retention.cull(self.conn, feed_guids=set(feed_guids))
         self.conn.commit()
         return out
 
@@ -132,6 +132,26 @@ class RetentionTest(unittest.TestCase):
         self.assertEqual(self.count("incidents"), 0)
         self.assertEqual(self.count("incident_updates"), 0)
         self.assertEqual(self.count("notifications"), 0)
+
+    def test_resolved_incident_still_in_feed_is_kept(self):
+        old = self.incident(1, resolved_days=400)
+        with self.cur() as c:
+            c.execute("INSERT INTO incident_updates (incident_id, guid, title) VALUES (%s, 'u1', 'x')", (old,))
+        self.cull(feed_guids={"g1"})
+        self.assertEqual(self.count("incidents"), 1)
+        self.assertEqual(self.count("incident_updates"), 1)
+
+    def test_resolved_incident_with_update_still_in_feed_is_kept(self):
+        old = self.incident(1, resolved_days=400)
+        with self.cur() as c:
+            c.execute("INSERT INTO incident_updates (incident_id, guid, title) VALUES (%s, 'u1', 'x')", (old,))
+        self.cull(feed_guids={"u1"})
+        self.assertEqual(self.count("incidents"), 1)
+
+    def test_no_complete_feed_read_keeps_resolved_incidents(self):
+        self.incident(1, resolved_days=400)
+        self.cull(feed_guids=None)
+        self.assertEqual(self.count("incidents"), 1)
 
     def test_open_incident_and_one_with_pending_notification_kept(self):
         open_inc = self.incident(1, state="open")
