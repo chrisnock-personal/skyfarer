@@ -24,8 +24,8 @@
   <div class="panel-head"><h2 id="tokens-h">Tokens</h2><span class="hint">{{ tokens|length }} created</span></div>
   {% if tokens %}
   <div class="scroll">
-    <table>
-      <thead><tr><th>Name</th><th>User</th><th>Scopes</th><th>Last used</th><th></th></tr></thead>
+    <table class="tokens-table">
+      <thead><tr><th>Name</th><th>User</th><th>Scopes</th><th>Last used</th><th><span class="sr-only">Actions</span></th></tr></thead>
       <tbody>
       {% for t in tokens %}
         <tr>
@@ -73,6 +73,88 @@
       </div>
     </div>
     <div class="savebar"><span class="state">The token is shown once, then stored as a hash</span><div class="end"><button type="submit" class="btn primary">Create token</button></div></div>
+  </form>
+</section>
+
+<style>
+  .tokens-table td, .tokens-table th { vertical-align: middle; }
+  @media (max-width: 600px) {
+    /* Stack each token as a block, so no column is pushed off screen. */
+    .tokens-table thead { display: none; }
+    .tokens-table, .tokens-table tbody, .tokens-table tr, .tokens-table td { display: block; width: 100%; }
+    .tokens-table tr { padding: 12px 0; border-top: 1px solid var(--border); }
+    .tokens-table tr:first-child { border-top: 0; }
+    .tokens-table td { border-top: 0; padding: 3px 0; text-align: left !important; overflow-wrap: anywhere; white-space: normal; }
+    .tokens-table td:last-child { padding-top: 8px; }
+    .tokens-table td:last-child .btn { min-height: 44px; }
+  }
+  .cal-list { list-style: none; margin: 0; padding: 0 20px 8px; }
+  .cal-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 12px 0; border-top: 1px solid var(--border); }
+  .cal-row .sub { font-size: 13px; color: var(--text2); }
+  /* The feed link is long and has no spaces: let it wrap inside its box at phone width (#52) */
+  @media (max-width: 600px) { .link-box code { flex: 1 1 100%; word-break: break-all; } }
+  .cal-acts { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+  @media (max-width: 600px) { .cal-row { grid-template-columns: 1fr; gap: 6px; } .cal-acts { justify-content: stretch; } .cal-acts .btn { flex: 1 1 0; min-height: 44px; } }
+</style>
+
+<section class="card panel" aria-labelledby="cal-h">
+  <div class="panel-head"><h2 id="cal-h">Calendar feeds</h2><span class="hint">{{ calendars|selectattr('revoked', 'false')|list|length }} active</span></div>
+  <p class="hint" style="padding: 0 20px">Read-only links for calendar apps, which cannot send a token header. Each feed shows only scheduled maintenance for its providers. Revoke a feed to stop it at once.</p>
+  {% if new_calendar_link %}
+  <div class="editor" style="background: var(--surface2); margin: 0 20px 12px">
+    <strong>New calendar feed — link shown once</strong>
+    <div class="link-box">
+      <code id="cal-link">{{ new_calendar_link }}</code>
+      <button type="button" class="btn" onclick="var b=this; navigator.clipboard.writeText(document.getElementById('cal-link').textContent).then(function(){ b.textContent='Copied'; });">Copy</button>
+      <a class="btn" href="{{ url_for('admin.tokens') }}">Done</a>
+    </div>
+    <p class="hint">Add this link in your calendar app as a subscription. Revoke it here if it leaks. Skyfarer keeps only a hash of the token.</p>
+  </div>
+  {% endif %}
+  {% if calendars %}
+  <ul class="cal-list" aria-label="Calendar feeds">
+    {% for c in calendars %}
+    <li class="cal-row">
+      <div><strong>{{ c.name }}</strong><div class="region">created {{ c.created_at.strftime('%d %b %Y') }}</div></div>
+      <div class="sub">Watching: {{ c.providers|join(', ') if c.providers else 'same as the watch list' }} · {{ 'Last used ' + c.last_used_at.strftime('%d %b %H:%M') if c.last_used_at else 'Never used' }}</div>
+      <span class="badge {{ 'tone-good' if not c.revoked else '' }}">{{ 'Revoked' if c.revoked else 'Active' }}</span>
+      <div class="cal-acts">
+        {% if not c.revoked %}
+        <form method="post" action="{{ url_for('admin.calendar_revoke', feed_id=c.id) }}">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+          <button type="submit" class="btn small danger">Revoke</button>
+        </form>
+        {% endif %}
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<div class="empty">No calendar feeds yet.</div>{% endif %}
+  <p class="hint" style="padding: 0 20px 16px">The link is shown once and only a hash is kept, so it cannot be copied later. To replace a lost link, revoke this feed and create a new one.</p>
+</section>
+<section class="card pad" aria-labelledby="cal-new-h">
+  <div class="group-head"><h2 id="cal-new-h">Create a calendar feed</h2><p class="hint">It shows maintenance only: the past 30 days and what is upcoming. It never shows tokens or settings.</p></div>
+  <form method="post" action="{{ url_for('admin.calendar_new') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <div class="form-grid">
+      <div class="field"><label for="cal-name">Name</label><input class="input" id="cal-name" name="name" placeholder="Phone, Family calendar…" required maxlength="80"></div>
+      <div class="field"><label for="cal-watch">Watching</label>
+        <select id="cal-watch" name="watching">
+          <option value="same">Same as my providers and regions</option>
+          <option value="choose">Choose providers</option>
+        </select>
+      </div>
+    </div>
+    <div class="field"><span class="label">Providers (used when you choose)</span>
+      <div class="tag-add" style="flex-wrap: wrap">
+      {% for p in calendar_providers %}
+        <label class="hint" style="display: inline-flex; gap: 5px; align-items: center; margin-right: 16px">
+          <input type="checkbox" name="providers" value="{{ p }}"> {{ p }}
+        </label>
+      {% endfor %}
+      </div>
+    </div>
+    <div class="savebar"><span class="state">Past 30 days and upcoming maintenance</span><div class="end"><button type="submit" class="btn primary">Create feed</button></div></div>
   </form>
 </section>
 

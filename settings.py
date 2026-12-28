@@ -844,6 +844,57 @@ def user_by_token(conn, token: str) -> Optional[dict]:
     return rows[0] if rows else None
 
 
+# ─── Calendar feeds (#52) ───────────────────────────────────────────────────
+
+CALENDAR_TOKEN_PREFIX = "cal_"
+
+
+def create_calendar_feed(conn, user_id: int, name: str, providers: Optional[list[str]],
+                         actor: str) -> tuple[int, str]:
+    """A read-only calendar link. Only the token's hash is stored; the link is
+    returned once for the caller to show. providers None = the watch list's."""
+    plaintext = CALENDAR_TOKEN_PREFIX + secrets.token_urlsafe(32)
+    with conn.cursor() as cur:
+        cur.execute("""INSERT INTO calendar_feeds (user_id, name, token_hash, providers)
+                       VALUES (%s, %s, %s, %s) RETURNING id""",
+                    (user_id, name.strip(), _token_hash(plaintext),
+                     list(providers) if providers else None))
+        feed_id = cur.fetchone()[0]
+    history_add(conn, actor, f"Created calendar feed {name.strip()}")
+    return feed_id, plaintext
+
+
+def calendar_feeds(conn) -> list[dict]:
+    return _rows(conn, """SELECT f.id, f.name, f.providers, f.created_at, f.last_used_at,
+                                 f.revoked_at IS NOT NULL AS revoked
+                            FROM calendar_feeds f
+                           ORDER BY f.created_at DESC, f.id DESC""")
+
+
+def calendar_feed_by_token(conn, plaintext: str) -> Optional[dict]:
+    """The live calendar feed for this link, or None (unknown or revoked)."""
+    if not plaintext.startswith(CALENDAR_TOKEN_PREFIX):
+        return None
+    rows = _rows(conn, """SELECT id, name, providers FROM calendar_feeds
+                           WHERE token_hash = %s AND revoked_at IS NULL""",
+                 (_token_hash(plaintext),))
+    return rows[0] if rows else None
+
+
+def touch_calendar_feed(conn, feed_id: int) -> None:
+    with conn.cursor() as cur:
+        cur.execute("UPDATE calendar_feeds SET last_used_at = NOW() WHERE id = %s", (feed_id,))
+
+
+def revoke_calendar_feed(conn, feed_id: int, actor: str) -> Optional[str]:
+    rows = _rows(conn, """UPDATE calendar_feeds SET revoked_at = NOW()
+                           WHERE id = %s AND revoked_at IS NULL RETURNING name""", (feed_id,))
+    if rows:
+        history_add(conn, actor, f"Revoked calendar feed {rows[0]['name']}")
+        return rows[0]["name"]
+    return None
+
+
 # ─── API tokens ──────────────────────────────────────────────────────────────
 
 API_TOKEN_PREFIX = "sk_live_"

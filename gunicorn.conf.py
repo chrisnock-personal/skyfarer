@@ -10,6 +10,7 @@ import ssl
 
 import settings
 import tls
+import log_redact
 
 # Refuse to start before any worker forks. A worker that exits on a bad key
 # makes the master respawn it forever, so the socket looks open and requests hang.
@@ -21,6 +22,8 @@ wsgi_app = "wsgi:app"
 workers = int(os.getenv("DASHBOARD_WORKERS", "2"))
 threads = 8
 accesslog = "-"
+# The calendar link carries its token in the path; keep it out of the access log (#52).
+log_redact.install("gunicorn.access")
 bind = [f"0.0.0.0:{8443 if tls.enabled() else 8080}"]
 
 

@@ -28,6 +28,7 @@ load_dotenv()
 
 import db  # noqa: E402
 import feeds  # noqa: E402
+import log_redact  # noqa: E402
 import history  # noqa: E402
 import notifiers  # noqa: E402
 import settings  # noqa: E402
@@ -37,6 +38,7 @@ from api import bp as api_bp  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(levelname)-7s  %(message)s",
                     datefmt="%Y-%m-%d %H:%M:%S")
+log_redact.install("werkzeug")  # the calendar link token stays out of request logs (#52)
 
 # DASHBOARD_HTTPS means "a proxy terminates TLS", not "this app uses TLS":
 # built-in HTTPS needs secure cookies too, but must not trust X-Forwarded-*.
@@ -547,6 +549,8 @@ def healthz():
 app.config["CHANNEL_HEALTH"] = fetch_channels
 app.register_blueprint(admin_bp)
 app.register_blueprint(api_bp)
+import calendar_feed  # noqa: E402  (#52: the calendar link, its own token type)
+app.register_blueprint(calendar_feed.bp)
 
 
 def configure_app() -> None:
