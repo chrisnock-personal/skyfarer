@@ -31,6 +31,7 @@ import feeds
 import history
 import notifiers
 import oidc
+import quiet
 import settings
 import tls
 
@@ -704,6 +705,7 @@ def channels(submitted: Optional[dict] = None, open_id: Optional[str] = None,
         values = settings.load(conn, unreadable)
         meta = settings.secret_meta(conn)
         hooks = settings.webhooks(conn, values, unreadable=unreadable)
+        pause = _pause_view(conn)
     health = _health()
     enabled = set(notifiers.enabled_channels())
 
@@ -785,7 +787,66 @@ def channels(submitted: Optional[dict] = None, open_id: Optional[str] = None,
     return render_template("settings_channels.html", groups=groups, hooks=hook_cards, rules=rules,
                            open_id=open_id, errors=errors or [], new_hook=(submitted or {}).get("new"),
                            fields_known=", ".join(notifiers.WEBHOOK_FIELDS),
-                           events=notifiers.EVENTS)
+                           events=notifiers.EVENTS, pause=pause)
+
+
+def _pause_view(conn) -> dict:
+    """The "Pause paging" card."""
+    config, now = db.pause_settings(conn), datetime.now(timezone.utc)
+    tz = quiet.zone(config.get("tz", ""))
+    muted = [{"provider": p, "until": f"{end.astimezone(tz):%d %b %H:%M}"}
+             for p, end in sorted(quiet.mutes(config, now).items())]
+    return {"from": config.get("from", ""), "to": config.get("to", ""),
+            "tz": quiet.zone_name(config.get("tz", "")), "active": quiet.is_quiet(config, now),
+            "muted": muted, "providers": feeds.PROVIDER_NAMES,
+            "held": db.held_alert_count(conn)}
+
+
+def _save_pause(conn, config: dict, what: str) -> None:
+    db.save_pause_settings(conn, config)
+    settings.history_add(conn, _actor(), what)
+
+
+@bp.post("/settings/pause/quiet", endpoint="channel_quiet")
+def quiet_save():
+    start, end = (request.form.get(k, "").strip() for k in ("from", "to"))
+    if (start or end) and (quiet.clock(start) is None or quiet.clock(end) is None or start == end):
+        return channels(errors=["Quiet hours need two different times, or leave both empty."])
+    with db.get_conn() as conn:
+        config = db.pause_settings(conn)
+        config.update({"from": start, "to": end})
+        # The browser's zone; without scripts the saved one is kept.
+        config["tz"] = quiet.zone_name(request.form.get("tz", "") or config.get("tz", ""))
+        _save_pause(conn, config, f"Quiet hours set to {start} to {end} ({config['tz']})"
+                    if start else "Quiet hours turned off")
+    flash("Quiet hours saved." if start else "Quiet hours turned off.", "ok")
+    return redirect(url_for("admin.channels") + "#pause")
+
+
+@bp.post("/settings/pause/mute", endpoint="channel_mute")
+def mute():
+    provider = request.form.get("provider", "")
+    if provider not in feeds.PROVIDER_NAMES:
+        abort(400, "Unknown provider.")
+    now = datetime.now(timezone.utc)
+    with db.get_conn() as conn:
+        config = db.pause_settings(conn)
+        muted = {p: end.isoformat() for p, end in quiet.mutes(config, now).items()}
+        if request.form.get("unmute"):
+            muted.pop(provider, None)
+            what = f"{provider} unmuted"
+        else:
+            tz = quiet.zone_name(request.form.get("tz", "") or config.get("tz", ""))
+            until = quiet.next_time(request.form.get("until", ""), tz, now)
+            if until is None:
+                return channels(errors=["Choose the time the mute ends."])
+            config["tz"] = tz
+            muted[provider] = until.isoformat()
+            what = f"{provider} muted until {until:%d %b %H:%M} UTC"
+        config["mutes"] = muted
+        _save_pause(conn, config, what)
+    flash(f"{what}.", "ok")
+    return redirect(url_for("admin.channels") + "#pause")
 
 
 @bp.post("/settings/rules")

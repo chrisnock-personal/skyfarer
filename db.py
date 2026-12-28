@@ -19,6 +19,7 @@ dashboard_state, login_failures – shared first-run code and sign-in throttle
 from __future__ import annotations
 
 import logging
+import json
 import os
 import secrets
 from contextlib import contextmanager
@@ -219,6 +220,12 @@ CREATE TABLE IF NOT EXISTS login_failures (
 
 CREATE INDEX IF NOT EXISTS idx_login_failures_bucket ON login_failures (bucket, failed_at);
 CREATE INDEX IF NOT EXISTS idx_login_failures_time ON login_failures (failed_at);
+
+-- Incidents an alert channel wasn't told about, because of quiet hours or a mute.
+CREATE TABLE IF NOT EXISTS held_alerts (
+    incident_id     INTEGER PRIMARY KEY REFERENCES incidents (id) ON DELETE CASCADE,
+    held_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 
 -- Who changed what. Secret values are never written here.
 CREATE TABLE IF NOT EXISTS settings_log (
@@ -451,6 +458,41 @@ def was_notified(conn, incident_id: int, channel: str) -> bool:
                AND status IN ('pending', 'sent')
         """, (incident_id, channel))
         return cur.fetchone() is not None
+
+
+PAUSE_KEY = "pause"
+
+
+def pause_settings(conn) -> dict:
+    """Quiet hours and provider mutes (see quiet.py)."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT value FROM dashboard_state WHERE key = %s", (PAUSE_KEY,))
+        row = cur.fetchone()
+    return json.loads(row[0]) if row else {}
+
+
+def save_pause_settings(conn, value: dict) -> None:
+    with conn.cursor() as cur:
+        cur.execute("""
+            INSERT INTO dashboard_state (key, value) VALUES (%s, %s)
+            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
+        """, (PAUSE_KEY, json.dumps(value)))
+
+
+def hold_alert(conn, incident_id: int) -> None:
+    with conn.cursor() as cur:
+        cur.execute("""
+            INSERT INTO held_alerts (incident_id) VALUES (%s)
+            ON CONFLICT (incident_id) DO UPDATE SET held_at = NOW()
+        """, (incident_id,))
+
+
+def held_alert_count(conn) -> int:
+    """Incidents held back from alert channels in the last 24 hours."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*) FROM held_alerts "
+                    "WHERE held_at > NOW() - INTERVAL '24 hours'")
+        return cur.fetchone()[0]
 
 
 def pending_notifications(conn) -> list[dict]:
