@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import os
+import smtplib
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -678,6 +679,158 @@ class Enqueue(unittest.TestCase):
     def test_pagerduty_never_gets_updates(self):
         got = self.queued("updated", events=notifiers.EVENTS)
         self.assertEqual(got, {"zendesk", "servicenow", "pushover", "teams", "snmp"})
+
+
+class FakeSMTP:
+    """Stands in for smtplib's client. `fail` maps a method name to what it raises."""
+
+    def __init__(self, fail=None, refused=None):
+        self.fail, self.refused = fail or {}, refused or {}
+        self.calls, self.sent = [], []
+
+    def __call__(self, host, port, **kwargs):
+        self.address, self.kwargs = (host, port), kwargs
+        self._do("connect")
+        return self
+
+    def _do(self, name):
+        self.calls.append(name)
+        if name in self.fail:
+            raise self.fail[name]
+
+    def starttls(self, context=None):
+        self.context = context
+        self._do("starttls")
+
+    def login(self, user, password):
+        self.user = (user, password)
+        self._do("login")
+
+    def send_message(self, message, from_addr, to_addrs):
+        self._do("send")
+        self.sent.append((message, from_addr, list(to_addrs)))
+        return self.refused
+
+    def quit(self):
+        self._do("quit")
+
+    def close(self):
+        self.calls.append("close")
+
+
+class Email(unittest.TestCase):
+    TO = ["ops@example.com", "oncall@example.com"]
+
+    def send(self, server, event="opened", *, security="587-starttls", password="pw", payload=None):
+        settings = dict(EMAIL_SMTP_HOST="smtp.example.com", EMAIL_SMTP_SECURITY=security,
+                        EMAIL_SMTP_PASSWORD=password, EMAIL_FROM="alerts@example.com",
+                        EMAIL_TO=self.TO)
+        notice = row(event)
+        notice["payload"].update(payload or {})
+        with mock.patch.multiple(notifiers, **settings), \
+                mock.patch.object(notifiers.smtplib, "SMTP", server), \
+                mock.patch.object(notifiers.smtplib, "SMTP_SSL", server):
+            return notifiers.send_email(notice)
+
+    def test_opened_updated_and_resolved(self):
+        for event in ("opened", "updated", "resolved"):
+            server = FakeSMTP()
+            self.assertEqual(self.send(server, event), [])
+            message, sender, to = server.sent[0]
+            self.assertEqual(message["Subject"],
+                             f"Cloud incident {event}: [AWS] eu-west-2 – Service impact")
+            self.assertEqual((sender, to), ("alerts@example.com", self.TO))
+            self.assertIn("https://example.test/i/1", message.get_content())
+            self.assertEqual(server.address, ("smtp.example.com", 587))
+            self.assertEqual(server.calls, ["connect", "starttls", "login", "send", "quit"])
+
+    def test_the_certificate_is_checked(self):
+        for security in ("587-starttls", "465-tls"):
+            server = FakeSMTP()
+            self.send(server, security=security)
+            context = server.context if security == "587-starttls" else server.kwargs["context"]
+            self.assertTrue(context.check_hostname)
+            self.assertEqual(context.verify_mode, notifiers.ssl.CERT_REQUIRED)
+        self.assertEqual(server.address[1], 465)
+        self.assertNotIn("starttls", server.calls)
+
+    def test_no_password_means_no_login(self):
+        server = FakeSMTP()
+        self.send(server, password="")
+        self.assertNotIn("login", server.calls)
+
+    def test_nothing_is_sent_without_encryption(self):
+        server = FakeSMTP({"starttls": smtplib.SMTPNotSupportedError("no STARTTLS")})
+        with self.assertRaises(notifiers.PermanentFailure):
+            self.send(server)
+        self.assertNotIn("login", server.calls)
+        self.assertEqual(server.sent, [])
+
+    def test_a_refused_login_is_permanent(self):
+        server = FakeSMTP({"login": smtplib.SMTPAuthenticationError(535, b"bad pw")})
+        with self.assertRaises(notifiers.PermanentFailure) as caught:
+            self.send(server)
+        self.assertEqual(str(caught.exception), "the server refused the login (SMTP 535)")
+
+    def test_temporary_errors_are_retried(self):
+        for fail in ({"connect": ConnectionRefusedError()}, {"connect": TimeoutError()},
+                     {"send": smtplib.SMTPServerDisconnected("gone")},
+                     {"send": smtplib.SMTPDataError(451, b"later")},
+                     {"login": smtplib.SMTPAuthenticationError(454, b"later")},
+                     {"send": smtplib.SMTPRecipientsRefused({"a@example.com": (450, b"")})},
+                     {"starttls": notifiers.ssl.SSLCertVerificationError("self signed")}):
+            with self.subTest(fail=fail), self.assertRaises(notifiers.RetryLater):
+                self.send(FakeSMTP(fail))
+
+    def test_every_recipient_refused_is_permanent(self):
+        fail = {"send": smtplib.SMTPRecipientsRefused({"a@example.com": (550, b"")})}
+        with self.assertRaises(notifiers.PermanentFailure):
+            self.send(FakeSMTP(fail))
+
+    def test_some_recipients_refused_is_not_sent_again(self):
+        server = FakeSMTP(refused={self.TO[1]: (550, b"no")})
+        with self.assertLogs("skyfarer.notifiers", "WARNING"):
+            self.assertEqual(self.send(server), [self.TO[1]])
+
+    def test_a_bad_goodbye_does_not_resend(self):
+        server = FakeSMTP({"quit": smtplib.SMTPResponseException(421, b"bye")})
+        self.assertEqual(self.send(server), [])
+        self.assertEqual(server.calls[-1], "close")
+
+    def test_odd_characters_cannot_add_headers(self):
+        server = FakeSMTP()
+        self.send(server, payload={"title": "Störung\r\nBcc: x@example.com\u2028\x00 …"})
+        message = server.sent[0][0]
+        self.assertIsNone(message["Bcc"])
+        self.assertEqual(message["Subject"],
+                         "Cloud incident opened: [AWS] eu-west-2 – Störung Bcc: x@example.com …")
+        self.assertTrue(message.as_bytes())
+
+    def test_a_retry_keeps_the_message_id(self):
+        first, again = FakeSMTP(), FakeSMTP()
+        self.send(first)
+        self.send(again)
+        self.assertEqual(first.sent[0][0]["Message-ID"], again.sent[0][0]["Message-ID"])
+
+    def test_the_test_button_says_who_was_refused(self):
+        import admin
+        for refused, ok, text in (([], True, "Test email sent to 2 recipients."),
+                                  ([self.TO[1]], False, f"for 1 of 2 recipients and refused {self.TO[1]}")):
+            with mock.patch.object(admin, "_test_row", return_value=row()), \
+                    mock.patch.object(notifiers, "EMAIL_TO", self.TO), \
+                    mock.patch.object(notifiers, "enabled_channels", return_value=["email"]), \
+                    mock.patch.object(notifiers, "sender_for", return_value=lambda r: refused):
+                got_ok, message = admin.run_test("email")
+            self.assertEqual(got_ok, ok)
+            self.assertIn(text, message)
+
+    def test_half_set_up_or_wrong_settings_are_refused(self):
+        with mock.patch.multiple(notifiers, EMAIL_SMTP_HOST="smtp.example.com:25",
+                                 EMAIL_SMTP_SECURITY="25-none", EMAIL_FROM="",
+                                 EMAIL_TO=["not-an-address"], EMAIL_SMTP_PASSWORD=""):
+            errors = " | ".join(notifiers.config_errors())
+        for text in ("Email needs", "SMTP host must", "port and security", "Each recipient"):
+            self.assertIn(text, errors)
 
 
 class Delivery(unittest.TestCase):

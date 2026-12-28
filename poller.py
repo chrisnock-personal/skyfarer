@@ -6,7 +6,7 @@ Skyfarer's poller. Reads the public status feeds of AWS, Azure, Google Cloud,
 OVHcloud, DigitalOcean, Hetzner, Linode, Cloudflare and Scaleway (see
 feeds.py) and sends a notice whenever an entry touches a region you watch:
 Zendesk tickets or ServiceNow incidents, plus Pushover, PagerDuty, Microsoft
-Teams and SNMP traps (see notifiers.py). When the provider marks the incident
+Teams, email and SNMP traps (see notifiers.py). When the provider marks the incident
 over, the Zendesk ticket gets a comment and moves to "pending" for manual
 closure, and the ServiceNow record is resolved.
 

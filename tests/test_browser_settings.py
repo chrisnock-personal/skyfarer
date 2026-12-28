@@ -240,6 +240,55 @@ class SettingsAndViewer(unittest.TestCase):
         expect(page.locator("#ch-zendesk").get_by_role("button", name="Save", exact=True)).to_be_visible()
         expect(page.locator("#ch-zendesk").get_by_label("Channel quiet from")).to_have_count(0)
 
+    def test_email_channel(self):
+        self._email_channel(1100)
+
+    def test_email_channel_on_a_phone(self):
+        self._email_channel(390)
+
+    def test_email_channel_on_a_small_phone(self):
+        self._email_channel(360)
+
+    def _email_channel(self, width):
+        expect = self.expect
+        page = self._page()
+        page.set_viewport_size({"width": width, "height": 800})
+        self._sign_in(page, ADMIN_EMAIL)
+        page.goto("/settings/channels?open=email")
+        card = page.locator("#ch-email")
+
+        def fits():
+            overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+            self.assertLessEqual(overflow, 0, f"sideways scroll at {width}px")
+
+        card.get_by_label("SMTP host").fill("smtp.invalid")
+        card.get_by_role("button", name="Save", exact=True).click()
+        expect(card.get_by_text("Email needs an SMTP host, a sender address")).to_be_visible()
+        fits()
+        card.get_by_label("Sender").fill("alerts@example.com")
+        card.get_by_label("Recipients").fill("ops@example.com, oncall@example.com")
+        card.get_by_label("Port and security").select_option("465-tls")
+        card.locator("input[name=EMAIL_SMTP_PASSWORD]").fill("sample-smtp-password")
+        card.get_by_role("button", name="Save", exact=True).click()
+        self._saved(page)
+        expect(card.get_by_text("smtp.invalid · 2 recipients")).to_be_visible()
+        expect(card.get_by_label("Port and security")).to_have_value("465-tls")
+        expect(card.locator("summary[aria-label^='Password: stored']")).to_be_visible()
+        self.assertNotIn("sample-smtp-password", page.content())
+        expect(card.get_by_label("Channel quiet from")).to_be_visible()
+        fits()
+        if os.getenv("SHOTS"):
+            card.screenshot(path=f"{os.environ['SHOTS']}/email-{width}.png")
+
+        card.get_by_role("button", name="Send a test", exact=True).click()
+        expect(card.get_by_text("The test failed: could not reach the server")).to_be_visible()
+        fits()
+
+        # The stored password is not sent to a different server.
+        card.get_by_label("SMTP host").fill("mail.example.net")
+        card.get_by_role("button", name="Save", exact=True).click()
+        expect(card.get_by_text("must be entered again")).to_be_visible()
+
     def test_admin_saves_on_every_settings_page(self):
         expect = self.expect
         page = self._page()
