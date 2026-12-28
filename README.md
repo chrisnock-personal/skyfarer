@@ -303,7 +303,22 @@ A viewer sees the dashboard without the Settings link:
 including switches, regions added and removed, and users added or removed.
 Secret changes are recorded as "replaced" or "removed", never with the value.
 
+### Adding another status feed
+
+Settings > Providers and regions > **Add a provider** takes the address of any
+Statuspage-style status page (`https://status.example.net`). The feed is
+checked before it is added: https only, including redirects, and at most 5 MB.
+An added feed keeps everything until you untick components, can be renamed,
+and can be removed (its open incidents are then closed without notices).
+The API, CLI and SLA target settings list the built-in providers only; added
+feeds use the default SLA target.
+
 ## Database schema
+
+### `status_feeds`
+
+Status feeds added by address: name, page address, on or off, the component
+names the feed lists and the ones chosen (`["*"]` for all).
 
 ### `incidents`
 

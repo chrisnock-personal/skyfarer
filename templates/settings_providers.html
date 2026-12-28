@@ -70,6 +70,54 @@
     </section>
   {% endfor %}
 
+  {% for f in feed_cards %}
+    <section class="card provider-card feed-card {{ '' if f.on else 'off' }}" aria-labelledby="feed-{{ f.id }}-h">
+      <input type="hidden" name="feed" value="{{ f.id }}">
+      <div class="row-head">
+        <div class="title">
+          <strong id="feed-{{ f.id }}-h">{{ f.name }}</strong>
+          <span>Statuspage feed · {{ f.address }}{% if f.error %} · last poll: {{ f.error }}{% endif %}</span>
+        </div>
+        <span class="badge {{ f.tone }}">{{ f.health }}</span>
+        <label class="sr-only" for="feed-{{ f.id }}-en">Watch {{ f.name }}</label>
+        <input type="checkbox" class="switch" id="feed-{{ f.id }}-en" name="feed-{{ f.id }}-enabled" value="true" {% if f.on %}checked{% endif %}>
+      </div>
+      <div class="field">
+        <label for="feed-{{ f.id }}-name">Name</label>
+        <input class="input" type="text" id="feed-{{ f.id }}-name" name="feed-{{ f.id }}-name" value="{{ f.name }}" maxlength="40" required autocomplete="off">
+      </div>
+      {% if f.parts %}
+      <fieldset class="chips">
+        <legend>Regions and components</legend>
+        {% for part, on in f.parts %}
+        <input type="hidden" name="feed-{{ f.id }}-known" value="{{ part }}">
+        <label class="chip"><input type="checkbox" name="feed-{{ f.id }}-part" value="{{ part }}" {% if on %}checked{% endif %}><span>{{ part }}</span></label>
+        {% endfor %}
+      </fieldset>
+      {% else %}
+      <p class="hint">This feed lists no components, so everything it publishes is kept.</p>
+      {% endif %}
+      <div class="feed-foot">
+        <span class="hint">Added by you</span>
+        <button type="button" class="btn danger" data-remove-feed="{{ url_for('admin.feed_remove', feed_id=f.id) }}" data-name="{{ f.name }}">Remove</button>
+      </div>
+    </section>
+  {% endfor %}
+
+    <section class="card pad" aria-labelledby="add-h">
+      <h2 id="add-h">Add a provider</h2>
+      <div class="field">
+        <label for="feed-kind">Kind</label>
+        <select id="feed-kind" form="add-feed"><option>Statuspage-style feed</option></select>
+      </div>
+      <div class="field">
+        <label for="feed-address">Feed address</label>
+        <input class="input" type="url" id="feed-address" name="address" form="add-feed" placeholder="https://status.example.net" maxlength="300" required autocomplete="off">
+        <span class="badge" id="feed-result" role="status" hidden></span>
+      </div>
+      <div><button type="submit" class="btn primary" form="add-feed">Add</button></div>
+    </section>
+
     <section class="card pad" data-tags aria-labelledby="kw-h">
       <div>
         <h2 id="kw-h">Only keep incidents mentioning</h2>
@@ -107,6 +155,12 @@
     </div>
   </div>
 </form>
+<form method="post" action="{{ url_for('admin.feed_add') }}" id="add-feed">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+</form>
+<form method="post" id="remove-feed">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+</form>
 {% endblock %}
 {% block scripts %}
 <script>
@@ -117,7 +171,37 @@
     bar.classList.add("dirty");
     bar.querySelector("[data-state]").textContent = "Unsaved changes";
   }
-  form.addEventListener("change", dirty);
+  // Fields of the other forms sit inside this one's layout; they aren't changes.
+  form.addEventListener("change", function (e) { if (e.target.form === form) dirty(); });
+
+  document.querySelectorAll("[data-remove-feed]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      if (!confirm("Remove " + button.dataset.name + "? Its open incidents are closed here without notices. Tickets already raised stay open. Unsaved changes on this page are lost.")) return;
+      var remove = document.getElementById("remove-feed");
+      remove.action = button.dataset.removeFeed;
+      remove.submit();
+    });
+  });
+
+  var address = document.getElementById("feed-address");
+  var result = document.getElementById("feed-result");
+  function show(tone, text) {
+    result.className = "badge " + tone;
+    result.textContent = text;
+    result.hidden = false;
+  }
+  address.addEventListener("input", function () { result.hidden = true; });
+  address.addEventListener("change", function () {
+    var asked = address.value.trim();
+    if (!asked) return;
+    var data = new FormData(document.getElementById("add-feed"));
+    data.set("address", asked);
+    show("muted", "Checking…");
+    fetch("{{ url_for('admin.feed_check') }}", { method: "POST", body: data })
+      .then(function (r) { if (!r.ok) throw new Error(); return r.json(); })
+      .then(function (r) { if (address.value.trim() === asked) show(r.found ? "good" : "bad", r.message); })
+      .catch(function () { if (address.value.trim() === asked) show("bad", "Couldn't check the address."); });
+  });
 
   document.querySelectorAll("[data-tags]").forEach(function (box) {
     var list = box.querySelector("[data-list]");

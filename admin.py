@@ -21,11 +21,12 @@ from typing import Optional
 from urllib.parse import urlsplit
 
 import psycopg2
-from flask import (Blueprint, abort, current_app, flash, g, redirect, render_template,
+from flask import (Blueprint, abort, current_app, flash, g, jsonify, redirect, render_template,
                    request, session, url_for)
 
 import api
 import api_errors
+import custom_feeds
 import db
 import feeds
 import history
@@ -417,6 +418,94 @@ def settings_home():
     return redirect(url_for("admin.providers"))
 
 
+def _reserved_names() -> list[str]:
+    return [*feeds.PROVIDER_NAMES, *(p.label for p in settings.PROVIDERS)]
+
+
+def _save_feeds(conn, form) -> list[str]:
+    """The added feeds' part of the providers form."""
+    added, lines = custom_feeds.rows(conn), []
+    for row in added:
+        key = f"feed-{row['id']}"
+        if str(row["id"]) not in form.getlist("feed"):
+            continue  # added since the page was opened
+        name = " ".join(form.get(f"{key}-name", "").split())
+        if name != row["name"]:
+            others = [r["name"] for r in added if r["id"] != row["id"]]
+            problem = custom_feeds.name_problem(name, others, _reserved_names())
+            if problem:
+                flash(f"{problem} {row['name']} keeps its name.", "bad")
+                name = row["name"]
+        known, chosen = form.getlist(f"{key}-known"), form.getlist(f"{key}-part")
+        if not known:  # no component list to choose from
+            chosen = row["selected"]
+        elif set(known) <= set(chosen):
+            chosen = ["*"]
+        changed = custom_feeds.update(conn, row, name=name,
+                                      enabled=bool(form.get(f"{key}-enabled")),
+                                      selected=chosen)
+        for what in changed:
+            settings.history_add(conn, _actor(), what)
+        row["name"] = name
+        lines += changed
+    return lines
+
+
+def _feed_card(row: dict, feed_errors: dict, last) -> dict:
+    everything = "*" in row["selected"]
+    if not row["enabled"]:
+        health, tone = "Off", "muted"
+    elif not row["selected"]:
+        health, tone = "Nothing selected", "warn"
+    elif not last or last[0] < row["created_at"]:
+        health, tone = "Not read yet", "muted"
+    elif row["name"] in feed_errors:
+        health, tone = "Feed error", "bad"
+    else:
+        health, tone = "Feed OK", "good"
+    names = row["components"]
+    if not everything:  # keep a chosen one the feed no longer lists
+        names = list(dict.fromkeys([*names, *row["selected"]]))
+    address = row["url"].split("://", 1)[-1]
+    return {"id": row["id"], "name": row["name"], "on": row["enabled"],
+            "health": health, "tone": tone, "error": feed_errors.get(row["name"], ""),
+            "address": address,
+            "parts": [(n, everything or n in row["selected"]) for n in names]}
+
+
+@bp.post("/settings/providers/feeds/check")
+def feed_check():
+    try:
+        custom_feeds.probe(request.form.get("address", ""))
+    except feeds.FeedProblem as exc:
+        return jsonify({"found": False, "message": str(exc)})
+    return jsonify({"found": True, "message": "Feed found"})
+
+
+@bp.post("/settings/providers/feeds")
+def feed_add():
+    try:
+        found = custom_feeds.probe(request.form.get("address", ""))
+        with db.get_conn() as conn:
+            name = custom_feeds.add(conn, found, _reserved_names())
+            settings.history_add(conn, _actor(), f"Status feed {name} added")
+            flash(f"Feed found. {name} added; the poller reads it {_next_poll(conn)}.", "ok")
+    except feeds.FeedProblem as exc:
+        flash(str(exc), "bad")
+    return redirect(url_for("admin.providers"))
+
+
+@bp.post("/settings/providers/feeds/<int:feed_id>/remove")
+def feed_remove(feed_id: int):
+    with db.get_conn() as conn:
+        name = custom_feeds.remove(conn, feed_id)
+        if name is None:
+            abort(404)
+        settings.history_add(conn, _actor(), f"Status feed {name} removed")
+    flash(f"{name} removed.", "ok")
+    return redirect(url_for("admin.providers"))
+
+
 @bp.route("/settings/providers", methods=["GET", "POST"])
 def providers():
     with db.get_conn() as conn:
@@ -446,6 +535,7 @@ def providers():
                 flash("The AWS quiet period must be a whole number of days from 1 to "
                       f"{feeds.AWS_STALE_DAYS_MAX}. It wasn't changed.", "bad")
             lines = settings.save(conn, _changes(values, proposed), _actor())
+            lines += _save_feeds(conn, form)
             _saved_message(conn, lines)
             return redirect(url_for("admin.providers"))
 
@@ -454,6 +544,7 @@ def providers():
             last = cur.fetchone()
         discovered = db.provider_resources(conn)
         secrets = settings.secret_meta(conn)
+        added = custom_feeds.rows(conn)
     feed_errors = {}
     for part in ((last[1] if last else "") or "").split("; "):
         name, _, reason = part.partition(": ")
@@ -486,6 +577,7 @@ def providers():
     if current_interval not in dict(options):
         options.insert(0, (current_interval, f"{current_interval} seconds"))
     return render_template("settings_providers.html", cards=cards,
+                           feed_cards=[_feed_card(r, feed_errors, last) for r in added],
                            keywords=settings.split_list(values.get("FILTER_KEYWORDS", "")),
                            interval=current_interval, interval_options=options,
                            stale_days=effective(values, "AWS_STALE_DAYS"),
@@ -813,7 +905,7 @@ def _pause_view(conn) -> dict:
              for p, end in sorted(quiet.mutes(config, now).items())]
     return {"from": config.get("from", ""), "to": config.get("to", ""),
             "tz": quiet.zone_name(config.get("tz", "")), "active": quiet.is_quiet(config, now),
-            "muted": muted, "providers": feeds.PROVIDER_NAMES,
+            "muted": muted, "providers": feeds.provider_names(),
             "windows": config.get("channels") or {},
             "held": db.held_alert_count(conn)}
 
@@ -884,7 +976,7 @@ def quiet_save():
 @bp.post("/settings/pause/mute", endpoint="channel_mute")
 def mute():
     provider = request.form.get("provider", "")
-    if provider not in feeds.PROVIDER_NAMES:
+    if provider not in feeds.provider_names():
         abort(400, "Unknown provider.")
     now = datetime.now(timezone.utc)
     with db.get_conn() as conn:

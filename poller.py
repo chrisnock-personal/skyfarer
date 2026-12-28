@@ -39,6 +39,7 @@ load_dotenv()
 import db  # noqa: E402
 import feeds  # noqa: E402
 import notifiers  # noqa: E402
+import custom_feeds  # noqa: E402
 import providers  # noqa: E402
 import retention  # noqa: E402
 import settings  # noqa: E402
@@ -361,9 +362,26 @@ def fetch_all(errors: feeds.FeedErrors):
     hetzner_entries, hetzner_listed = feeds.fetch_hetzner_entries(errors)
     entries = (feeds.fetch_aws_entries(errors) + feeds.fetch_ovh_entries(errors)
                + feeds.fetch_gcp_entries(errors) + azure_entries + hetzner_entries)
-    for provider in feeds.STATUSPAGE_PROVIDERS:
+    for provider in feeds.statuspage_providers():
         entries += feeds.fetch_statuspage_entries(provider, errors)
     return entries, azure_listed, hetzner_listed
+
+
+def _still_added(conn, entries: list) -> list:
+    """An added feed can be renamed, switched off or removed while it is being
+    read: file its entries under today's name, or drop them."""
+    if not feeds.CUSTOM:
+        return entries
+    now = {f"feed{f.feed_id}": f for f in custom_feeds.load(conn)}
+    read = {f.guid_prefix for f in feeds.CUSTOM}
+    out = []
+    for entry in entries:
+        prefix = entry.guid.split(":", 1)[0]
+        if prefix not in read:
+            out.append(entry)
+        elif prefix in now and now[prefix].regions:
+            out.append(dataclasses.replace(entry, provider=now[prefix].name))
+    return out
 
 
 _seeded: list[bool] = []
@@ -393,6 +411,7 @@ def poll_once(dry_run: bool = False) -> tuple[int, int]:
     # cycle. settings.apply() resets them before the next one.
     feeds.apply_discovered(discovered)
     all_entries, azure_listed, hetzner_listed = fetch_all(errors)
+    parts = {f: custom_feeds.components(f.base_url) for f in feeds.CUSTOM if f.regions}
     created = 0
     resolved = 0
     updated = 0
@@ -400,6 +419,9 @@ def poll_once(dry_run: bool = False) -> tuple[int, int]:
     try:
         with db.get_conn() as conn:
             db.replace_provider_resources(conn, discovered, cleared, api_errors)
+            all_entries = _still_added(conn, all_entries)
+            for feed, names in parts.items():
+                custom_feeds.save_components(conn, feed.feed_id, names)
             known_guids = db.get_known_guids(conn)
             open_incidents = db.get_open_guids(conn)
 
@@ -537,7 +559,7 @@ def main() -> None:
 
 def _snapshot() -> tuple:
     return (tuple(sorted((k, os.getenv(k, "")) for k in settings.MANAGED)),
-            tuple(repr(h) for h in notifiers.WEBHOOKS))
+            tuple(repr(h) for h in notifiers.WEBHOOKS), feeds.CUSTOM)
 
 if __name__ == "__main__":
     main()

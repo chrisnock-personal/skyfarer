@@ -32,6 +32,7 @@ from typing import Optional
 from cryptography.fernet import Fernet, InvalidToken
 from psycopg2.extras import RealDictCursor
 
+import custom_feeds
 import db
 import feeds
 import notifiers
@@ -599,8 +600,10 @@ def apply(conn=None) -> dict[str, str]:
         unreadable: set = set()
         values = load(c, unreadable)
         hooks = [w["hook"] for w in webhooks(c, values, enabled_only=True, unreadable=unreadable)]
+        added = custom_feeds.load(c)
         with _apply_lock:
             _configure(values, hooks)
+            feeds.set_custom(added)
         return values
     if conn is not None:
         return run(conn)
