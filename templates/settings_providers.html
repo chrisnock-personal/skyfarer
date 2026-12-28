@@ -115,7 +115,10 @@
         <input class="input" type="url" id="feed-address" name="address" form="add-feed" placeholder="https://status.example.net" maxlength="300" required autocomplete="off">
         <span class="badge" id="feed-result" role="status" hidden></span>
       </div>
-      <div><button type="submit" class="btn primary" form="add-feed">Add</button></div>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap">
+        <button type="submit" class="btn primary" form="add-feed">Add</button>
+        <button type="button" class="btn" data-open-catalogue aria-haspopup="dialog" aria-controls="catalogue-sheet">Built-in catalogue</button>
+      </div>
     </section>
 
     <section class="card pad" data-tags aria-labelledby="kw-h">
@@ -161,6 +164,110 @@
 <form method="post" id="remove-feed">
   <input type="hidden" name="csrf" value="{{ csrf_token() }}">
 </form>
+<div class="cat-scrim" id="catalogue-sheet" role="dialog" aria-modal="true" aria-labelledby="cat-h" hidden>
+  <section class="card pad cat-sheet">
+    <div class="row-head">
+      <div class="title"><h2 id="cat-h">Built-in catalogue</h2><span>Ready-made Statuspage feeds. Nothing is watched until you add it.</span></div>
+      <button type="button" class="btn small" data-close-catalogue>Close</button>
+    </div>
+    <div class="field" style="margin-top: 12px">
+      <label for="cat-q">Search</label>
+      <input class="input" id="cat-q" type="search" placeholder="Search by name, e.g. Docker" autocomplete="off">
+    </div>
+    <div class="cat-tags" role="group" aria-label="Tags">
+      <button type="button" class="chip on" data-tag="">All</button>
+      {% for tag in catalogue_tags %}<button type="button" class="chip" data-tag="{{ tag }}">{{ tag }}</button>{% endfor %}
+    </div>
+    <ul class="cat-list" aria-label="Catalogue">
+      {% for item in catalogue %}
+      <li class="cat-row" data-name="{{ item.name|lower }}" data-tags="{{ item.tags|join(',') }}">
+        <div class="cat-main">
+          <strong>{{ item.name }}</strong>
+          <div class="region">{{ item.host }}</div>
+          <div class="sub">{{ item.tags|join(', ') }}</div>
+        </div>
+        <div class="cat-act">
+          {% if item.added %}
+            <span class="badge tone-good">Added</span>
+          {% else %}
+            <form method="post" action="{{ url_for('admin.feed_add') }}">
+              <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+              <input type="hidden" name="address" value="{{ item.url }}">
+              <button type="submit" class="btn primary">Add {{ item.name }}</button>
+            </form>
+          {% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="hint cat-empty" data-cat-empty hidden>No service matches. Try another word or tag.</p>
+  </section>
+</div>
+<style>
+  .cat-scrim { position: fixed; inset: 0; background: rgba(5, 10, 20, .6); z-index: 50; display: flex; align-items: flex-start; justify-content: center; padding: 24px 12px; overflow: auto; }
+  .cat-scrim[hidden] { display: none; }
+  .cat-sheet { width: min(760px, 100%); margin: 0; }
+  .cat-tags { display: flex; gap: 6px; flex-wrap: nowrap; overflow-x: auto; margin-top: 8px; padding-bottom: 4px; }
+  .cat-tags .chip { flex: 0 0 auto; }
+  .cat-list { list-style: none; margin: 12px 0 0; padding: 0; }
+  .cat-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 12px 0; border-top: 1px solid var(--border); }
+  .cat-row[hidden] { display: none; }
+  .cat-row .sub { font-size: 13px; color: var(--text2); }
+  .cat-act form { margin: 0; }
+  @media (max-width: 600px) {
+    .cat-row { grid-template-columns: 1fr; }
+    .cat-act, .cat-act form { width: 100%; }
+    .cat-act .btn, .cat-act .badge { width: 100%; min-height: 44px; justify-content: center; }
+  }
+</style>
+<script>
+(function () {
+  var sheet = document.getElementById("catalogue-sheet");
+  var search = document.getElementById("cat-q");
+  var rows = sheet.querySelectorAll(".cat-row");
+  var empty = sheet.querySelector("[data-cat-empty]");
+  var tag = "";
+  var opener = null;
+  function apply() {
+    var q = search.value.trim().toLowerCase();
+    var shown = 0;
+    rows.forEach(function (row) {
+      var okName = !q || row.dataset.name.indexOf(q) !== -1;
+      var okTag = !tag || row.dataset.tags.split(",").indexOf(tag) !== -1;
+      row.hidden = !(okName && okTag);
+      if (!row.hidden) shown += 1;
+    });
+    empty.hidden = shown !== 0;
+  }
+  function open(button) {
+    opener = button;
+    sheet.hidden = false;
+    search.focus();
+  }
+  function close() {
+    sheet.hidden = true;
+    if (opener) opener.focus();
+  }
+  document.querySelectorAll("[data-open-catalogue]").forEach(function (b) {
+    b.addEventListener("click", function () { open(b); });
+  });
+  sheet.querySelector("[data-close-catalogue]").addEventListener("click", close);
+  sheet.addEventListener("click", function (e) { if (e.target === sheet) close(); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !sheet.hidden) close(); });
+  search.addEventListener("input", apply);
+  sheet.querySelectorAll("[data-tag]").forEach(function (chip) {
+    chip.addEventListener("click", function () {
+      tag = chip.dataset.tag;
+      sheet.querySelectorAll("[data-tag]").forEach(function (c) {
+        var on = c === chip;
+        c.classList.toggle("on", on);
+        c.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+      apply();
+    });
+  });
+})();
+</script>
 {% endblock %}
 {% block scripts %}
 <script>

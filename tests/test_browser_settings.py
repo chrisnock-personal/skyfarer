@@ -410,6 +410,54 @@ class SettingsAndViewer(unittest.TestCase):
         if os.getenv("SHOTS"):
             page.screenshot(path=f"{os.environ['SHOTS']}/overview-{width}.png", full_page=True)
 
+    def test_catalogue(self):
+        self._catalogue(1100)
+
+    def test_catalogue_on_a_phone(self):
+        self._catalogue(390)
+
+    def test_catalogue_on_a_small_phone(self):
+        self._catalogue(360)
+
+    def _catalogue(self, width):
+        expect = self.expect
+        page = self._page()
+        page.set_viewport_size({"width": width, "height": 800})
+        self._sign_in(page, ADMIN_EMAIL)
+        page.goto("/settings/providers")
+
+        def fits(where):
+            overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+            self.assertLessEqual(overflow, 0, f"sideways scroll on {where} at {width}px")
+
+        sheet = page.locator("#catalogue-sheet")
+        visible = sheet.locator(".cat-row:visible")
+        expect(sheet).to_be_hidden()
+        page.get_by_role("button", name="Built-in catalogue").click()
+        expect(sheet).to_be_visible()
+        self.assertEqual(sheet.locator(".cat-row").count(), 24)
+        expect(visible).to_have_count(24)
+        fits("catalogue")
+        page.get_by_label("Search").fill("docker")
+        expect(visible).to_have_count(1)
+        expect(visible.first).to_contain_text("Docker")
+        page.get_by_label("Search").fill("")
+        sheet.get_by_role("button", name="Data", exact=True).click()
+        expect(visible).to_have_count(7)
+        sheet.get_by_role("button", name="All", exact=True).click()
+        expect(visible).to_have_count(24)
+        page.get_by_label("Search").fill("zzz-no-such-service")
+        expect(visible).to_have_count(0)
+        expect(sheet.locator("[data-cat-empty]")).to_be_visible()
+        page.get_by_label("Search").fill("")
+        self.assertIn("Add", sheet.locator("form[action$='/settings/providers/feeds'] button").first.inner_text())
+        sheet.get_by_role("button", name="Close", exact=True).click()
+        expect(sheet).to_be_hidden()
+        fits("providers after closing the catalogue")
+        if os.getenv("SHOTS"):
+            page.get_by_role("button", name="Built-in catalogue").click()
+            page.screenshot(path=f"{os.environ['SHOTS']}/catalogue-{width}.png")
+
     def test_email_channel(self):
         self._email_channel(1100)
 
