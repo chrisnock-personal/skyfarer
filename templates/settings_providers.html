@@ -51,7 +51,7 @@
   <input type="hidden" name="csrf" value="{{ csrf_token() }}">
   <div style="display: flex; flex-direction: column; gap: 12px">
   {% for c in cards %}
-    <section class="card provider-card {{ '' if c.on else 'off' }}" data-tags aria-labelledby="p-{{ c.p.key }}">
+    <section class="card provider-card {{ '' if c.on else 'off' }}" {{ '' if c.p.name == 'Datadog' else 'data-tags' }} aria-labelledby="p-{{ c.p.key }}">
       <div class="row-head">
         <div class="title">
           <strong id="p-{{ c.p.key }}">{{ c.p.label }}</strong>
@@ -61,9 +61,30 @@
         <label class="sr-only" for="en-{{ c.p.key }}">Watch {{ c.p.label }}</label>
         <input type="checkbox" class="switch" id="en-{{ c.p.key }}" name="{{ c.p.enabled_key }}" value="true" {% if c.on %}checked{% endif %}>
       </div>
+      {% if c.p.name == 'Datadog' %}
+      <div class="dd-site" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 18px">
+        <div class="field">
+          <label class="label" for="dd-site">Datadog site</label>
+          <select class="input" id="dd-site" name="{{ c.p.key }}">
+            <option value="" {% if not c.regions %}selected{% endif %}>Choose a site</option>
+            {% for code, url in datadog_sites.items() %}
+            <option value="{{ code }}" data-feed="{{ url }}/history.rss" {% if c.regions and c.regions[0] == code %}selected{% endif %}>{{ code }}</option>
+            {% endfor %}
+          </select>
+          <span class="hint">Pick the site your account uses. Each site has its own status page.</span>
+        </div>
+        <div class="field">
+          <label class="label" for="dd-feed">Status feed address</label>
+          <input class="input" id="dd-feed" type="url" readonly value="{{ datadog_sites[c.regions[0]] ~ '/history.rss' if c.regions and c.regions[0] in datadog_sites else '' }}">
+          <span class="hint">Read from the public status page, no account key needed. Incidents only: no component states.</span>
+        </div>
+      </div>
+      {% if c.on and not c.regions %}<p class="hint warn">No site chosen yet, so nothing from Datadog is kept.</p>{% endif %}
+      {% else %}
       {{ tag_editor(c.p.key, c.regions, 'Regions', 'Add a region to ' ~ c.p.label, c.suggestions) }}
       {% if c.discovered %}<p class="hint">Watched from your account: {{ c.discovered }}. These are read from the provider's API, not from your own services.</p>{% endif %}
       {% if c.on and not c.regions and not c.discovered %}<p class="hint warn">No regions yet, so nothing from {{ c.p.label }} is kept.</p>{% endif %}
+      {% endif %}
       {% if c.p.discovers %}
       {{ api_key_field(c.p.api_key_key, 'Read-only account key', secrets, unreadable, api_help[c.p.api_key_key]) }}
       {% endif %}
@@ -289,6 +310,14 @@
       remove.submit();
     });
   });
+
+  var site = document.getElementById("dd-site");
+  if (site) {
+    site.addEventListener("change", function () {
+      var option = site.options[site.selectedIndex];
+      document.getElementById("dd-feed").value = option.dataset.feed || "";
+    });
+  }
 
   var address = document.getElementById("feed-address");
   var result = document.getElementById("feed-result");

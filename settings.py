@@ -124,6 +124,9 @@ PROVIDERS = (
              ("*",)),
     Provider("GitLab", "GitLab", "GITLAB_REGIONS", "status.gitlab.com, by component name. * keeps everything",
              ("*",)),
+    Provider("Datadog", "Datadog", "DATADOG_REGIONS",
+             "Incidents only, from the one site you pick. Its status page, by site",
+             ()),
 )
 
 DISCOVERY_HELP = {

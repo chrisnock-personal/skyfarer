@@ -279,6 +279,9 @@ def fetch_providers(last_poll):
             status, tone = f"{n} open incident{'s' if n != 1 else ''}", "warn"
         elif c.get("maintenance"):
             status, tone = "Maintenance", "info"
+        elif provider == "Datadog":
+            # Incidents only: nothing open says nothing about component health.
+            status, tone = feeds.DATADOG_NO_OPEN, "muted"
         else:
             status, tone = "Operational", "good"
         cards.append({"name": provider, "label": label, "regions": ", ".join(regions),

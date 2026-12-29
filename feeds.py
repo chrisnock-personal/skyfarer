@@ -18,6 +18,7 @@ Scaleway
 Hetzner        Atom feed listing only current and upcoming notices
 Slack          current-status JSON, active incidents only, by service name
 GitLab         Status.io JSON, by component name
+Datadog        history RSS of the site picked on the Providers page; incidents only
 """
 
 from __future__ import annotations
@@ -65,8 +66,9 @@ def configure() -> None:
     account API are added again by the poller after this runs."""
     global AWS_STALE, AWS_REGIONS, OVH_REGIONS, AZURE_REGIONS, GCP_REGIONS, HETZNER_REGIONS
     global FILTER_KEYWORDS, OVH_FEED_URL, AZURE_FEED_URL, GCP_INCIDENTS_URL, HETZNER_FEED_URL
-    global DISCOVERED_REGIONS
+    global DISCOVERED_REGIONS, DATADOG_REGIONS
     DISCOVERED_REGIONS = {}
+    DATADOG_REGIONS = _env_list("DATADOG_REGIONS")
     AWS_REGIONS = _env_list("AWS_REGIONS")
     OVH_REGIONS = _env_list("OVH_REGIONS")
     AZURE_REGIONS = _env_list("AZURE_REGIONS")
@@ -283,6 +285,7 @@ def watched_regions(discovered: Optional[dict[str, dict]] = None) -> dict[str, l
     regions["Hetzner"] = HETZNER_REGIONS
     for p in SERVICE_PROVIDERS:
         regions[p.name] = p.regions
+    regions["Datadog"] = DATADOG_REGIONS
     for p in CUSTOM:
         regions[p.name] = p.regions
     extra = DISCOVERED_REGIONS if discovered is None else discovered
@@ -1024,3 +1027,72 @@ def fetch_statusio_entries(provider: StatuspageProvider,
         if entry:
             entries.append(entry)
     return entries, listed
+
+
+# ─── Datadog (GH #85): incidents-only RSS, one site ─────────────────────────
+# The site is picked on the Providers page; its DATADOG_REGIONS setting holds
+# that one site code. The history feed lists recent incidents, open and
+# resolved, with each update labelled by its status word (the same markup the
+# Statuspage feeds use). It names no components, so the dashboard says only
+# whether an incident is open. Each address answered history.rss with 200 on
+# 2026-12-29; the Statuspage JSON answered 403 on all nine.
+DATADOG_SITES = {
+    "US1": "https://status.datadoghq.com",
+    "US3": "https://status.us3.datadoghq.com",
+    "US5": "https://status.us5.datadoghq.com",
+    "EU1": "https://status.datadoghq.eu",
+    "AP1": "https://status.ap1.datadoghq.com",
+    "AP2": "https://status.ap2.datadoghq.com",
+    "UK1": "https://status.uk1.datadoghq.com",
+    "US1-FED": "https://status.ddog-gov.com",
+    "US2-FED": "https://status.us2.ddog-gov.com",
+}
+DATADOG_NO_OPEN = "No open incident reported"
+
+
+def datadog_feed_url(site: str) -> str:
+    return f"{DATADOG_SITES[site]}/history.rss"
+
+
+def datadog_entry(site: str, entry) -> Optional[FeedEntry]:
+    """One Datadog history item, open or resolved, or None if the keyword
+    filter drops it. Its guid is the feed's own ID for the item."""
+    title = entry.get("title", "(no title)")
+    text = _clean(entry.get("summary", entry.get("description", "")))
+    if not matches_filter({"title": title, "summary": text}):
+        return None
+    base = DATADOG_SITES[site]
+    start = _pub_dt(entry) or datetime.now(timezone.utc)
+    last = _updated_dt(entry) or start
+    ident = entry.get("id") or entry.get("link") or title
+    return FeedEntry(
+        provider="Datadog", region=site, guid=f"datadog:{site}:{ident}",
+        title=title, summary=text[:SUMMARY_LIMIT],
+        link=safe_link(entry.get("link", base), base),
+        published=fmt_dt(start), updated=fmt_dt(last),
+        is_resolved=_is_resolved(entry),
+        published_dt=start, updated_dt=last,
+    )
+
+
+def fetch_datadog_entries(errors: FeedErrors) -> list[FeedEntry]:
+    """Read the chosen site's history feed. An unreadable feed gives nothing,
+    so it closes nothing either."""
+    sites = [s for s in DATADOG_REGIONS if s in DATADOG_SITES]
+    if not sites:
+        return []
+    site = sites[0]
+    url = datadog_feed_url(site)
+    log.info("Polling Datadog %s  %s", site, url)
+    feed = _parse("Datadog", url, errors)
+    if feed is None:
+        return []
+    if not feed.feed.get("title"):
+        errors.add("Datadog", "feed unreadable")
+        return []
+    entries = []
+    for raw in feed.entries:
+        entry = datadog_entry(site, raw)
+        if entry:
+            entries.append(entry)
+    return entries

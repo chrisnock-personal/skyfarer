@@ -394,6 +394,7 @@ def fetch_all(errors: feeds.FeedErrors):
                + feeds.fetch_gcp_entries(errors) + azure_entries + hetzner_entries)
     for provider in feeds.statuspage_providers():
         entries += feeds.fetch_statuspage_entries(provider, errors)
+    entries += feeds.fetch_datadog_entries(errors)
     service_listed: dict[str, set[str]] = {}
     fetchers = {"Slack": feeds.fetch_slack_entries, "GitLab": feeds.fetch_statusio_entries}
     for provider in feeds.SERVICE_PROVIDERS:
