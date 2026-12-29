@@ -1,7 +1,6 @@
 """Keep the image runnable: the entrypoint's local modules must ship in it.
 Run with: python -m unittest discover tests"""
 import ast
-import glob
 import json
 import os
 import shlex
@@ -58,10 +57,8 @@ class DockerImage(unittest.TestCase):
             if keyword == "COPY":
                 parts = [part for part in shlex.split(arguments)
                          if not part.startswith("--")]
-                for part in parts[:-1]:  # last part is the target
-                    name = os.path.basename(part.rstrip("/"))
-                    matches = glob.glob(os.path.join(ROOT, part)) if "*" in part else []
-                    copied.update([os.path.basename(m) for m in matches] or [name])
+                copied.update(os.path.basename(part.rstrip("/"))
+                              for part in parts[:-1])  # last part is the target
         return copied
 
     def entrypoint_scripts(self):
