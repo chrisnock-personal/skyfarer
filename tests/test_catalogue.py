@@ -25,8 +25,8 @@ class CatalogueEntries(unittest.TestCase):
                 self.assertTrue(entry.tags)
                 self.assertTrue(set(entry.tags) <= set(catalogue.TAGS))
 
-    def test_the_checked_list_has_24_services(self):
-        self.assertEqual(len(catalogue.ENTRIES), 24)
+    def test_the_checked_list_has_26_services(self):
+        self.assertEqual(len(catalogue.ENTRIES), 26)
 
 
 class CatalogueMarking(unittest.TestCase):
