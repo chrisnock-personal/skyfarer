@@ -24,11 +24,21 @@ SLACK_INCIDENT = {
     "date_created": "2026-12-20T09:55:00Z", "date_updated": "2026-12-20T11:00:00Z",
 }
 
+# Status.io incident, in the documented shape (kb.status.io Public Status API).
+# Message state: 100 investigating, 200 identified, 300 monitoring, 400 resolved.
+# Message status (impact): 100 operational, 300 degraded performance, and so on.
 STATUSIO_INCIDENT = {
-    "_id": "abc", "name": "Slow Git pushes", "status": "Investigating",
-    "components": [{"name": "Git Operations"}, {"name": "Pages"}],
-    "updates": [{"status": "Investigating", "details": "Looking into it.",
-                 "datetime": "2026-12-20T10:00:00Z"}],
+    "name": "Authentication Issues", "_id": "61ae3daa9c768905d9f0f6fd",
+    "datetime_open": "2026-12-20T10:00:00.000Z",
+    "messages": [
+        {"details": "Investigating authentication errors.", "state": 100, "status": 300,
+         "datetime": "2026-12-20T10:00:20.000Z"},
+        {"details": "The issue has been identified.", "state": 200, "status": 300,
+         "datetime": "2026-12-20T10:02:00.000Z"},
+    ],
+    "containers_affected": [{"name": "Virginia", "_id": "5a89ef6740eba40d1c3bb4a7"}],
+    "components_affected": [{"name": "Git Operations", "_id": "61ae3d57e3e33c05d23d5249"},
+                            {"name": "Pages", "_id": "61ae3d57e3e33c05d23d5250"}],
 }
 
 
@@ -70,14 +80,44 @@ class SlackEntry(unittest.TestCase):
 
 
 class StatusioEntry(unittest.TestCase):
-    def test_component_match_and_resolved_status(self):
+    def test_component_match_maps_documented_fields(self):
         with _env(GITLAB_REGIONS="Pages"):
             entry = feeds.statusio_entry(GITLAB, STATUSIO_INCIDENT)
-        self.assertEqual((entry.region, entry.guid), ("Pages", "gitlab:abc"))
+        self.assertEqual((entry.region, entry.guid), ("Pages", "gitlab:61ae3daa9c768905d9f0f6fd"))
+        self.assertEqual(entry.summary,
+                         "Identified / Degraded performance: The issue has been identified. "
+                         "(Affects: Git Operations, Pages)")
+        self.assertEqual(entry.published, "2026-12-20 10:00 UTC")  # datetime_open, not poll time
+        self.assertEqual(entry.updated, "2026-12-20 10:02 UTC")    # newest message
         self.assertFalse(entry.is_resolved)
-        resolved = dict(STATUSIO_INCIDENT, status="resolved")
+
+    def test_newest_message_by_date_not_list_order(self):
+        shuffled = dict(STATUSIO_INCIDENT, messages=list(reversed(STATUSIO_INCIDENT["messages"])))
+        with _env(GITLAB_REGIONS="*"):
+            entry = feeds.statusio_entry(GITLAB, shuffled)
+        self.assertIn("The issue has been identified.", entry.summary)
+
+    def test_resolved_when_newest_state_is_400(self):
+        done = dict(STATUSIO_INCIDENT, messages=STATUSIO_INCIDENT["messages"] + [
+            {"details": "Fixed.", "state": 400, "status": 100, "datetime": "2026-12-20T11:00:00.000Z"}])
         with _env(GITLAB_REGIONS="Pages"):
-            self.assertTrue(feeds.statusio_entry(GITLAB, resolved).is_resolved)
+            entry = feeds.statusio_entry(GITLAB, done)
+        self.assertTrue(entry.is_resolved)
+        self.assertIn("Resolved / Operational: Fixed.", entry.summary)
+        self.assertEqual(entry.updated, "2026-12-20 11:00 UTC")
+
+    def test_numeric_codes_do_not_break_and_no_messages_is_not_resolved(self):
+        bare = {"name": "Pages down", "_id": "x1", "components_affected": [{"name": "Pages"}]}
+        with _env(GITLAB_REGIONS="Pages"):
+            entry = feeds.statusio_entry(GITLAB, bare)
+        self.assertFalse(entry.is_resolved)
+        self.assertEqual(entry.summary, "(Affects: Pages)")
+
+    def test_old_guessed_field_names_are_not_read(self):
+        guessed = {"_id": "g", "name": "Slow Git pushes", "status": "resolved",
+                   "components": [{"name": "Pages"}], "updates": [{"details": "x", "datetime": "2026-12-20T10:00:00Z"}]}
+        with _env(GITLAB_REGIONS="Pages"):
+            self.assertIsNone(feeds.statusio_entry(GITLAB, guessed))
 
     def test_unwatched_component_is_skipped(self):
         with _env(GITLAB_REGIONS="Container Registry"):
@@ -88,7 +128,7 @@ class StatusioEntry(unittest.TestCase):
         with _env(GITLAB_REGIONS="*"), mock.patch.object(
                 feeds, "_get_json", lambda p, u, e: body):
             entries, listed = feeds.fetch_statusio_entries(GITLAB, feeds.FeedErrors())
-        self.assertEqual((len(entries), listed), (1, {"gitlab:abc"}))
+        self.assertEqual((len(entries), listed), (1, {"gitlab:61ae3daa9c768905d9f0f6fd"}))
 
     def test_unexpected_shape_closes_nothing(self):
         with _env(GITLAB_REGIONS="*"), mock.patch.object(

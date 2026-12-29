@@ -239,7 +239,12 @@ SLACK_CURRENT_URL = "https://slack-status.com/api/v2.0.0/current"
 GITLAB_STATUS_PAGE = "https://status.gitlab.com"
 # Status.io page ID for GitLab; the same reader works for other Status.io pages.
 GITLAB_STATUS_URL = "https://api.status.io/1.0/status/5b36dc6502d06804c08349f7"
-STATUSIO_DONE = {"resolved", "completed"}
+# Status.io codes (kb.status.io "API Status Codes"). Incident state: 400 is resolved.
+STATUSIO_STATE = {100: "Investigating", 200: "Identified", 300: "Monitoring", 400: "Resolved"}
+STATUSIO_RESOLVED = 400
+# Per-message impact: the status of the affected components.
+STATUSIO_IMPACT = {100: "Operational", 200: "Maintenance", 300: "Degraded performance",
+                   400: "Partial service disruption", 500: "Service disruption", 600: "Security event"}
 
 SERVICE_PROVIDERS = (
     StatuspageProvider("Slack", "SLACK", SLACK_STATUS_PAGE),
@@ -903,8 +908,9 @@ def fetch_hetzner_entries(errors: FeedErrors) -> tuple[list[FeedEntry], Optional
 
 # ─── Slack and GitLab (GH #85): their own JSON, read like the others ────────
 # Neither page uses the Statuspage API. Slack lists only active incidents, so
-# one that leaves the list has ended; GitLab (Status.io) lists recent ones with
-# a status each. Both are watched by service or component name, like Statuspage.
+# one that leaves the list has ended; GitLab (Status.io) lists current incidents,
+# each with its messages and a numeric state. Both are watched by service or
+# component name, like Statuspage.
 
 def _latest_text(updates: list, key: str = "body") -> str:
     """The text of the newest update, by its date when it has one."""
@@ -963,30 +969,36 @@ def fetch_slack_entries(provider: StatuspageProvider,
 
 
 def statusio_entry(provider: StatuspageProvider, item: dict) -> Optional[FeedEntry]:
-    """One Status.io incident, or None if it touches no watched component."""
-    components = [str(c.get("name", "")) for c in item.get("components") or []
-                  if isinstance(c, dict)]
+    """One Status.io incident, or None if it touches no watched component.
+    Shape: name, _id, datetime_open, messages[] (details, state, status, datetime),
+    components_affected[] (name)."""
+    components = [str(c.get("name", "")) for c in item.get("components_affected") or []
+                  if isinstance(c, dict) and c.get("name")]
     title = item.get("name") or "(no title)"
     matched = provider.match(components, title)
     if not matched:
         return None
-    updates = item.get("updates") or []
-    status = (item.get("status") or "").replace("_", " ")
-    detail = _latest_text(updates, "details")
-    summary = f"{status.capitalize()}: {detail}".strip(": ")
+    messages = [m for m in item.get("messages") or [] if isinstance(m, dict)]
+    newest = max(messages, key=lambda m: str(m.get("datetime") or ""), default={})
+    label = STATUSIO_STATE.get(newest.get("state"), "")
+    impact = STATUSIO_IMPACT.get(newest.get("status"), "")
+    head = " / ".join(x for x in (label, impact) if x)
+    detail = _clean(newest.get("details") or "")
+    summary = f"{head}: {detail}" if head and detail else (head or detail)
     if components:
-        summary = f"{summary} (Affects: {', '.join(components)})"
-    dates = [iso_dt(u.get("datetime")) for u in updates if isinstance(u, dict)]
-    dates = [d for d in dates if d]
-    start = min(dates, default=None) or datetime.now(timezone.utc)
-    last = max(dates, default=start)
+        affects = f"(Affects: {', '.join(components)})"
+        summary = f"{summary} {affects}" if summary else affects
+    opened = iso_dt(item.get("datetime_open"))
+    dates = [d for d in (iso_dt(m.get("datetime")) for m in messages) if d]
+    start = opened or min(dates, default=None) or datetime.now(timezone.utc)
+    last = max([start] + dates)
     return FeedEntry(
         provider=provider.name, region=", ".join(matched),
         guid=f"{provider.guid_prefix}:{item.get('_id') or item.get('id')}",
         title=title, summary=summary[:SUMMARY_LIMIT],
         link=provider.base_url,
         published=fmt_dt(start), updated=fmt_dt(last),
-        is_resolved=status.lower() in STATUSIO_DONE,
+        is_resolved=newest.get("state") == STATUSIO_RESOLVED,
         published_dt=start, updated_dt=last,
     )
 
