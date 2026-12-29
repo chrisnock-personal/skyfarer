@@ -1,7 +1,7 @@
 """GH #84: ready-made Statuspage feeds an admin can add from the Providers page.
 
-Each address was checked on 2026-12-28: it answers its summary and incidents
-feeds. Nothing is watched until an admin adds it; adding goes through the same
+Each address was checked on 2026-12-28 (Stripe and Zoom on 2026-12-29): it
+answers its summary and incidents feeds. Nothing is watched until an admin adds it; adding goes through the same
 check as a typed address (custom_feeds.probe)."""
 from typing import NamedTuple
 
@@ -44,6 +44,8 @@ ENTRIES = (
     Entry("Twilio", "https://status.twilio.com", (CLOUD,)),
     Entry("OpenAI", "https://status.openai.com", (CLOUD,)),
     Entry("Claude", "https://status.claude.com", (CLOUD,)),
+    Entry("Stripe", "https://www.stripestatus.com", (DEVELOPER,)),
+    Entry("Zoom", "https://www.zoomstatus.com", (TEAM,)),
 )
 
 
