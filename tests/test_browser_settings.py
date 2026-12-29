@@ -19,6 +19,7 @@ import threading
 import time
 import unittest
 import uuid
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, urlunsplit
 from urllib.request import urlopen
@@ -27,6 +28,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ADMIN_EMAIL = "admin@example.com"
 VIEWER_EMAIL = "viewer@example.com"
 PASSWORD = "sample-password-123"
+
+
+def quiet_window():
+    """A quiet window from an hour ago to an hour from now (UTC).
+
+    The window always covers the current time, so "Active now" holds at any
+    time of day, including around midnight."""
+    now = datetime.now(timezone.utc)
+    return ((now - timedelta(hours=1)).strftime("%H:%M"),
+            (now + timedelta(hours=1)).strftime("%H:%M"))
 PAGES = {
     "providers": "Providers and regions",
     "channels": "Channels",
@@ -303,11 +314,12 @@ class SettingsAndViewer(unittest.TestCase):
         expect(page.get_by_text("Menu", exact=True)).to_be_visible(visible=width == 390)
         self._open(page, "channels")
         card = page.get_by_role("region", name="Pause paging")
-        card.get_by_label("Quiet from").fill("00:00")
-        card.get_by_label("Quiet to").fill("23:59")
+        start, end = quiet_window()
+        card.get_by_label("Quiet from").fill(start)
+        card.get_by_label("Quiet to").fill(end)
         card.get_by_role("button", name="Save").click()
         expect(page.get_by_text("Quiet hours saved.")).to_be_visible()
-        expect(card.get_by_label("Quiet from")).to_have_value("00:00")
+        expect(card.get_by_label("Quiet from")).to_have_value(start)
         expect(card.get_by_text("Active now")).to_be_visible()
 
         card.get_by_label("Provider to mute").select_option("DigitalOcean")
@@ -339,15 +351,16 @@ class SettingsAndViewer(unittest.TestCase):
         # An alert channel: saved, shown as paused, then removed.
         page.goto("/settings/channels?open=pagerduty")
         card = page.locator("#ch-pagerduty")
-        card.get_by_label("Channel quiet from").fill("00:00")
+        start, end = quiet_window()
+        card.get_by_label("Channel quiet from").fill(start)
         card.get_by_role("button", name="Save", exact=True).click()
         expect(card.get_by_text("Quiet hours need two different times")).to_be_visible()
-        card.get_by_label("Channel quiet from").fill("00:00")
-        card.get_by_label("Channel quiet to").fill("23:59")
+        card.get_by_label("Channel quiet from").fill(start)
+        card.get_by_label("Channel quiet to").fill(end)
         card.get_by_role("button", name="Save", exact=True).click()
-        expect(page.get_by_text("PagerDuty quiet hours set to 00:00 to 23:59")).to_be_visible()
-        expect(card.get_by_label("Channel quiet to")).to_have_value("23:59")
-        expect(pause.get_by_text("PagerDuty has its own quiet hours, 00:00 to 23:59")).to_be_visible()
+        expect(page.get_by_text(f"PagerDuty quiet hours set to {start} to {end}")).to_be_visible()
+        expect(card.get_by_label("Channel quiet to")).to_have_value(end)
+        expect(pause.get_by_text(f"PagerDuty has its own quiet hours, {start} to {end}")).to_be_visible()
         expect(pause.get_by_text("Active now")).to_be_visible()
         overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
         self.assertLessEqual(overflow, 0, f"sideways scroll at {width}px")
