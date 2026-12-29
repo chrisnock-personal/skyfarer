@@ -81,7 +81,9 @@ class DockerImage(unittest.TestCase):
     def test_entrypoint_local_imports_are_copied(self):
         copied = self.copied_sources()
         required = set()
+        # The dashboard starts through gunicorn (entrypoint.sh), not the ENTRYPOINT.
         pending = [script[:-3] for script in self.entrypoint_scripts()]
+        pending += ["wsgi", "gunicorn.conf"]
         while pending:
             module = pending.pop()
             if module in required or not os.path.isfile(
