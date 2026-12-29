@@ -16,6 +16,8 @@ Linode,        matched on the incident's components and title
 Cloudflare,
 Scaleway
 Hetzner        Atom feed listing only current and upcoming notices
+Slack          current-status JSON, active incidents only, by service name
+GitLab         Status.io JSON, by component name
 """
 
 from __future__ import annotations
@@ -232,6 +234,24 @@ STATUSPAGE_PROVIDERS = (
 )
 
 
+SLACK_STATUS_PAGE = "https://slack-status.com"
+SLACK_CURRENT_URL = "https://slack-status.com/api/v2.0.0/current"
+GITLAB_STATUS_PAGE = "https://status.gitlab.com"
+# Status.io page ID for GitLab; the same reader works for other Status.io pages.
+GITLAB_STATUS_URL = "https://api.status.io/1.0/status/5b36dc6502d06804c08349f7"
+# Status.io codes (kb.status.io "API Status Codes"). Incident state: 400 is resolved.
+STATUSIO_STATE = {100: "Investigating", 200: "Identified", 300: "Monitoring", 400: "Resolved"}
+STATUSIO_RESOLVED = 400
+# Per-message impact: the status of the affected components.
+STATUSIO_IMPACT = {100: "Operational", 200: "Maintenance", 300: "Degraded performance",
+                   400: "Partial service disruption", 500: "Service disruption", 600: "Security event"}
+
+SERVICE_PROVIDERS = (
+    StatuspageProvider("Slack", "SLACK", SLACK_STATUS_PAGE),
+    StatuspageProvider("GitLab", "GITLAB", GITLAB_STATUS_PAGE),
+)
+
+
 # The feeds an admin added, as settings.apply() last read them.
 CUSTOM: tuple = ()
 
@@ -261,6 +281,8 @@ def watched_regions(discovered: Optional[dict[str, dict]] = None) -> dict[str, l
     for p in STATUSPAGE_PROVIDERS:
         regions[p.name] = p.regions
     regions["Hetzner"] = HETZNER_REGIONS
+    for p in SERVICE_PROVIDERS:
+        regions[p.name] = p.regions
     for p in CUSTOM:
         regions[p.name] = p.regions
     extra = DISCOVERED_REGIONS if discovered is None else discovered
@@ -879,6 +901,126 @@ def fetch_hetzner_entries(errors: FeedErrors) -> tuple[list[FeedEntry], Optional
     for raw in feed.entries:
         notice_id, entry = hetzner_entry(raw)
         listed.add(f"hetzner:{notice_id.rsplit('/', 1)[-1]}")
+        if entry:
+            entries.append(entry)
+    return entries, listed
+
+
+# ─── Slack and GitLab (GH #85): their own JSON, read like the others ────────
+# Neither page uses the Statuspage API. Slack lists only active incidents, so
+# one that leaves the list has ended; GitLab (Status.io) lists current incidents,
+# each with its messages and a numeric state. Both are watched by service or
+# component name, like Statuspage.
+
+def _latest_text(updates: list, key: str = "body") -> str:
+    """The text of the newest update, by its date when it has one."""
+    dated = [u for u in updates if isinstance(u, dict)]
+    if not dated:
+        return ""
+    newest = max(dated, key=lambda u: str(u.get("date_created") or u.get("datetime") or ""))
+    return _clean(newest.get(key) or newest.get("details") or "")
+
+
+def slack_entry(provider: StatuspageProvider, item: dict) -> Optional[FeedEntry]:
+    """One active Slack incident, or None if it touches no watched service."""
+    services = [str(s) for s in item.get("services") or []]
+    title = item.get("title") or "(no title)"
+    matched = provider.match(services, title)
+    if not matched:
+        return None
+    kind = (item.get("type") or "incident").capitalize()
+    status = (item.get("status") or "").replace("_", " ")
+    detail = _latest_text(item.get("notes") or [])
+    summary = f"{kind}: {status}. {detail}".strip()
+    if services:
+        summary = f"{summary} (Affects: {', '.join(services)})"
+    start = iso_dt(item.get("date_created")) or datetime.now(timezone.utc)
+    last = iso_dt(item.get("date_updated")) or start
+    guid = f"{provider.guid_prefix}:{item.get('id')}"
+    return FeedEntry(
+        provider=provider.name, region=", ".join(matched), guid=guid,
+        title=title, summary=summary[:SUMMARY_LIMIT],
+        link=safe_link(item.get("url") or provider.base_url, provider.base_url),
+        published=fmt_dt(start), updated=fmt_dt(last),
+        is_resolved=False, published_dt=start, updated_dt=last,
+    )
+
+
+def fetch_slack_entries(provider: StatuspageProvider,
+                        errors: FeedErrors) -> tuple[list[FeedEntry], Optional[set[str]]]:
+    """The second value is the guid of every active incident listed, or None
+    unless the page was definitely read (so an unreadable page closes nothing)."""
+    entries: list[FeedEntry] = []
+    if not provider.regions:
+        return entries, None
+    log.info("Polling Slack  %s", SLACK_CURRENT_URL)
+    data = provider.get_json(SLACK_CURRENT_URL, errors)
+    if not isinstance(data, dict) or not isinstance(data.get("active_incidents"), list):
+        return entries, None
+    listed: set[str] = set()
+    for item in data["active_incidents"]:
+        if not isinstance(item, dict):
+            continue
+        listed.add(f"{provider.guid_prefix}:{item.get('id')}")
+        entry = slack_entry(provider, item)
+        if entry:
+            entries.append(entry)
+    return entries, listed
+
+
+def statusio_entry(provider: StatuspageProvider, item: dict) -> Optional[FeedEntry]:
+    """One Status.io incident, or None if it touches no watched component.
+    Shape: name, _id, datetime_open, messages[] (details, state, status, datetime),
+    components_affected[] (name)."""
+    components = [str(c.get("name", "")) for c in item.get("components_affected") or []
+                  if isinstance(c, dict) and c.get("name")]
+    title = item.get("name") or "(no title)"
+    matched = provider.match(components, title)
+    if not matched:
+        return None
+    messages = [m for m in item.get("messages") or [] if isinstance(m, dict)]
+    newest = max(messages, key=lambda m: str(m.get("datetime") or ""), default={})
+    label = STATUSIO_STATE.get(newest.get("state"), "")
+    impact = STATUSIO_IMPACT.get(newest.get("status"), "")
+    head = " / ".join(x for x in (label, impact) if x)
+    detail = _clean(newest.get("details") or "")
+    summary = f"{head}: {detail}" if head and detail else (head or detail)
+    if components:
+        affects = f"(Affects: {', '.join(components)})"
+        summary = f"{summary} {affects}" if summary else affects
+    opened = iso_dt(item.get("datetime_open"))
+    dates = [d for d in (iso_dt(m.get("datetime")) for m in messages) if d]
+    start = opened or min(dates, default=None) or datetime.now(timezone.utc)
+    last = max([start] + dates)
+    return FeedEntry(
+        provider=provider.name, region=", ".join(matched),
+        guid=f"{provider.guid_prefix}:{item.get('_id') or item.get('id')}",
+        title=title, summary=summary[:SUMMARY_LIMIT],
+        link=provider.base_url,
+        published=fmt_dt(start), updated=fmt_dt(last),
+        is_resolved=newest.get("state") == STATUSIO_RESOLVED,
+        published_dt=start, updated_dt=last,
+    )
+
+
+def fetch_statusio_entries(provider: StatuspageProvider,
+                           errors: FeedErrors) -> tuple[list[FeedEntry], Optional[set[str]]]:
+    """Like fetch_slack_entries: the second value lists every incident ID the
+    page gave, or None unless the page was definitely read."""
+    entries: list[FeedEntry] = []
+    if not provider.regions:
+        return entries, None
+    log.info("Polling %s  %s", provider.name, GITLAB_STATUS_URL)
+    data = provider.get_json(GITLAB_STATUS_URL, errors)
+    result = data.get("result") if isinstance(data, dict) else None
+    if not isinstance(result, dict) or not isinstance(result.get("incidents"), list):
+        return entries, None
+    listed: set[str] = set()
+    for item in result["incidents"]:
+        if not isinstance(item, dict):
+            continue
+        listed.add(f"{provider.guid_prefix}:{item.get('_id') or item.get('id')}")
+        entry = statusio_entry(provider, item)
         if entry:
             entries.append(entry)
     return entries, listed

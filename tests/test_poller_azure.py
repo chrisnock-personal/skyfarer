@@ -41,7 +41,7 @@ class AzureUnlistedResolution(unittest.TestCase):
                 mock.patch.object(feeds, "AZURE_FEED_TEXTS", list(feed_texts)), \
                 mock.patch.object(poller, "_seed_discovery"), \
                 mock.patch.object(poller.providers, "discover", return_value=({}, {}, set())), \
-                mock.patch.object(poller, "fetch_all", return_value=([], listed, None)), \
+                mock.patch.object(poller, "fetch_all", return_value=([], listed, None, {})), \
                 mock.patch.object(poller.db, "get_conn"), \
                 mock.patch.object(poller.db, "replace_provider_resources"), \
                 mock.patch.object(poller.db, "get_known_guids", return_value=set()), \

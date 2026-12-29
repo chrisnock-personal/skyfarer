@@ -277,7 +277,8 @@ class Providers(unittest.TestCase):
         self.assertEqual(
             list(feeds.PROVIDER_NAMES),
             ["AWS", "Azure", "GCP", "OVH", "DigitalOcean", "Linode", "Cloudflare",
-             "Scaleway", "GitHub", "Atlassian", "Discord", "Render", "Netlify", "Hetzner"])
+             "Scaleway", "GitHub", "Atlassian", "Discord", "Render", "Netlify", "Hetzner",
+             "Slack", "GitLab"])
 
 
 if __name__ == "__main__":

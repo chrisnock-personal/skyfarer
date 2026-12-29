@@ -120,6 +120,10 @@ PROVIDERS = (
               "Standard Edge Network", "API")),
     Provider("Hetzner", "Hetzner", "HETZNER_REGIONS", "status.hetzner.com Atom feed, by location",
              ("FSN1", "NBG1", "HEL1", "ASH", "HIL", "SIN", "Network"), discovers=True),
+    Provider("Slack", "Slack", "SLACK_REGIONS", "slack-status.com, by service name. * keeps everything",
+             ("*",)),
+    Provider("GitLab", "GitLab", "GITLAB_REGIONS", "status.gitlab.com, by component name. * keeps everything",
+             ("*",)),
 )
 
 DISCOVERY_HELP = {
