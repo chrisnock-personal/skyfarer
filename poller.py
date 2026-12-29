@@ -355,6 +355,19 @@ def _resolve_unlisted_hetzner(conn, listed: set[str], dry_run: bool) -> int:
     return resolved
 
 
+def _resolve_unlisted_service(conn, provider: str, listed: set[str], page: str,
+                              dry_run: bool) -> int:
+    """Slack lists only active incidents, so an open one that has left its
+    list has ended. Only called after a complete read of that page."""
+    resolved = 0
+    for rec in db.get_open_guids(conn).values():
+        if rec["provider"] != provider or rec["guid"] in listed:
+            continue
+        _resolve_incident(conn, rec, _ended_entry(rec, page, provider), dry_run)
+        resolved += 1
+    return resolved
+
+
 def _resolve_stale_aws(conn, dry_run: bool) -> int:
     """With events kept apart, a closing post worded unlike the rest can miss
     its incident. One with no update for feeds.AWS_STALE is closed, as the
@@ -381,7 +394,14 @@ def fetch_all(errors: feeds.FeedErrors):
                + feeds.fetch_gcp_entries(errors) + azure_entries + hetzner_entries)
     for provider in feeds.statuspage_providers():
         entries += feeds.fetch_statuspage_entries(provider, errors)
-    return entries, azure_listed, hetzner_listed
+    service_listed: dict[str, set[str]] = {}
+    fetchers = {"Slack": feeds.fetch_slack_entries, "GitLab": feeds.fetch_statusio_entries}
+    for provider in feeds.SERVICE_PROVIDERS:
+        found, listed = fetchers[provider.name](provider, errors)
+        entries += found
+        if listed is not None:
+            service_listed[provider.name] = listed
+    return entries, azure_listed, hetzner_listed, service_listed
 
 
 def _still_added(conn, entries: list) -> list:
@@ -432,7 +452,7 @@ def poll_once(dry_run: bool = False) -> tuple[int, int]:
     # cycle. settings.apply() resets them before the next one.
     feeds.apply_discovered(discovered)
     global _last_feed_guids
-    all_entries, azure_listed, hetzner_listed = fetch_all(errors)
+    all_entries, azure_listed, hetzner_listed, service_listed = fetch_all(errors)
     # For retention: only a complete read says which incidents are still listed.
     _last_feed_guids = None if errors.errors else {e.guid for e in all_entries}
     parts = {f: custom_feeds.components(f.base_url) for f in feeds.CUSTOM if f.regions}
@@ -485,6 +505,11 @@ def poll_once(dry_run: bool = False) -> tuple[int, int]:
                                                    feeds.AZURE_REGIONS)
             if hetzner_listed is not None:
                 resolved += _resolve_unlisted_hetzner(conn, hetzner_listed, dry_run)
+            for provider in feeds.SERVICE_PROVIDERS:
+                if provider.name in service_listed:
+                    resolved += _resolve_unlisted_service(
+                        conn, provider.name, service_listed[provider.name],
+                        provider.base_url, dry_run)
 
             db.log_poll(conn, entries_seen=len(all_entries),
                         tickets_created=created, tickets_resolved=resolved,

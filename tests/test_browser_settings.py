@@ -230,7 +230,7 @@ class SettingsAndViewer(unittest.TestCase):
                 "settings.apply()\n"
                 "providers.discover = lambda: ({}, {}, set())\n"
                 "poller.fetch_all = lambda errors: ([e for f in feeds.CUSTOM "
-                "for e in feeds.fetch_statuspage_entries(f, errors)], None, None)\n"
+                "for e in feeds.fetch_statuspage_entries(f, errors)], None, None, {})\n"
                 "poller.poll_once()\n")
         done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env,
                               capture_output=True, text=True, timeout=60)

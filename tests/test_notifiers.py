@@ -979,7 +979,7 @@ class StableIdUpdates(unittest.TestCase):
             published_dt=now, updated_dt=now)
 
     def poll(self, entries, rec):
-        with mock.patch.object(poller, "fetch_all", return_value=(entries, None, None)), \
+        with mock.patch.object(poller, "fetch_all", return_value=(entries, None, None, {})), \
                 mock.patch.object(poller.db, "get_conn"), \
                 mock.patch.object(poller.db, "get_known_guids", return_value={"digitalocean:abc"}), \
                 mock.patch.object(poller.db, "get_open_guids", return_value={"digitalocean:abc": rec}), \
