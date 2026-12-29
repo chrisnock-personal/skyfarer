@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Saved from https://status.datadoghq.com/history.rss on 2026-12-29 (one item kept). The status was edited to "Investigating" to make an open sample; no incident was open when saved. -->
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>Datadog US1 Status - Incident History</title>
+    <link>https://status.datadoghq.com</link>
+    <description>Incident history for Datadog US1 Status</description>
+    <item>
+      <title>Delayed Trace Metrics in APM</title>
+      <link>https://status.datadoghq.com/15327dcd-9577-4b48-a05c-0c5936f59563</link>
+      <guid isPermaLink="true">https://status.datadoghq.com/15327dcd-9577-4b48-a05c-0c5936f59563</guid>
+      <pubDate>Mon, 14 Dec 2026 17:27:23 +0000</pubDate>
+      <category>incident</category>
+      <description>&lt;p&gt;&lt;small&gt;Dec 14, 16:02 UTC&lt;/small&gt;&lt;br&gt;&lt;strong&gt;Investigating&lt;/strong&gt; - We are investigating increased latency processing Trace Metrics in APM. &lt;/p&gt;</description>
+    </item>
+  </channel>
+</rss>

@@ -524,7 +524,12 @@ def providers():
             proposed = {}
             for p in settings.PROVIDERS:
                 proposed[p.enabled_key] = "true" if form.get(p.enabled_key) else "false"
-                proposed[p.key] = settings.join_list(settings.split_list(form.get(p.key, "")))
+                if p.name == "Datadog":
+                    # One site, picked from the list; anything else means none.
+                    site = form.get(p.key, "").strip()
+                    proposed[p.key] = site if site in feeds.DATADOG_SITES else ""
+                else:
+                    proposed[p.key] = settings.join_list(settings.split_list(form.get(p.key, "")))
                 if p.discovers:
                     if form.get(f"remove_{p.api_key_key}"):
                         proposed[p.api_key_key] = None
@@ -569,7 +574,7 @@ def providers():
         elif api_error:
             health, tone = "Account API error", "bad"
         elif not regions and not found:
-            health, tone = "No regions", "warn"
+            health, tone = ("No site", "warn") if p.name == "Datadog" else ("No regions", "warn")
         elif p.name in feed_errors:
             health, tone = "Feed error", "bad"
         elif last:
@@ -586,6 +591,7 @@ def providers():
         options.insert(0, (current_interval, f"{current_interval} seconds"))
     return render_template("settings_providers.html", cards=cards,
                            feed_cards=[_feed_card(r, feed_errors, last) for r in added],
+                           datadog_sites=feeds.DATADOG_SITES,
                            catalogue=catalogue.marked(r["url"] for r in added),
                            catalogue_tags=catalogue.TAGS,
                            keywords=settings.split_list(values.get("FILTER_KEYWORDS", "")),
