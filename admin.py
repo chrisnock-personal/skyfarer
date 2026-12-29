@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import re
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
@@ -149,9 +150,15 @@ def guard():
 
 
 def _safe_next(target: Optional[str]) -> str:
-    if not target or not target.startswith("/") or target.startswith("//"):
+    """Only a path on this site. Browsers read "\\" as "/" and drop tabs and
+    newlines, so "/\\evil.example" or "/\\t/evil.example" would leave the site."""
+    if not target or not target.startswith("/") or target.startswith("//") \
+            or _UNSAFE_NEXT.search(target):
         return "/"
     return target.rstrip("?")
+
+
+_UNSAFE_NEXT = re.compile(r"[\\\x00-\x1f\x7f]")
 
 
 def _sign_in(user_id: int) -> None:
