@@ -119,5 +119,41 @@ class ExpiredWelcomeLayout(_Layout):
                 self.assertNoPageErrors()
 
 
+class CatalogueLayout(_Layout):
+    """The built-in catalogue sheet on Providers: 26 services, filters and search,
+    with no sideways scroll on phones. Also saves a 390 px screenshot when
+    SKYFARER_SHOTS is set."""
+
+    user_count_value = 1
+
+    def test_catalogue_sheet_fits_and_filters(self):
+        import os
+        from playwright.sync_api import expect
+        for width in WIDTHS:
+            with self.subTest(width=width):
+                page = self._at(width, signed_in=True)
+                page.goto(f"{self.base}/settings/providers")
+                sheet = page.locator("#catalogue-sheet")
+                visible = sheet.locator(".cat-row:visible")
+                expect(sheet).to_be_hidden()
+                page.get_by_role("button", name="Built-in catalogue").click()
+                expect(sheet).to_be_visible()
+                self.assertEqual(sheet.locator(".cat-row").count(), 26)
+                expect(visible).to_have_count(26)
+                self._no_sideways_scroll(page)
+                page.get_by_label("Search").fill("stripe")
+                expect(visible).to_have_count(1)
+                page.get_by_label("Search").fill("")
+                sheet.get_by_role("button", name="Data", exact=True).click()
+                expect(visible).to_have_count(7)
+                sheet.get_by_role("button", name="All", exact=True).click()
+                expect(visible).to_have_count(26)
+                self._no_sideways_scroll(page)
+                self.assertNoPageErrors()
+                shots = os.getenv("SKYFARER_SHOTS")
+                if shots and width == 390:
+                    page.screenshot(path=os.path.join(shots, "catalogue-390.png"))
+
+
 if __name__ == "__main__":
     unittest.main()
