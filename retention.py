@@ -21,6 +21,16 @@ import time
 log = logging.getLogger("skyfarer.retention")
 
 MB = 1024 * 1024
+MB_MAX = 1_048_576
+
+
+def parse_mb(value) -> int | None:
+    """Whole megabytes from 1 to MB_MAX, or None."""
+    text = str(value).strip() if value is not None else ""
+    if not (text.isascii() and text.isdigit()):
+        return None
+    n = int(text)
+    return n if 1 <= n <= MB_MAX else None
 
 
 def _float(name, default):

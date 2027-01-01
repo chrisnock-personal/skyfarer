@@ -146,6 +146,10 @@ GENERAL = (
     Field("AWS_STALE_DAYS", "Close a quiet AWS incident after (days)", "days",
           default=str(feeds.AWS_STALE_DAYS_DEFAULT),
           help="AWS closing posts can be missed. An incident with no update for this long is closed."),
+    Field("SKYFARER_LOG_MAX_MB", "Poll log size cap (MB)", "mb", default="200",
+          help="Oldest poll log entries are deleted once the table passes this size."),
+    Field("SKYFARER_SAVED_MAX_MB", "Finished notifications size cap (MB)", "mb", default="2048",
+          help="Oldest finished notifications are deleted once they pass this size."),
 )
 
 RULES = (
