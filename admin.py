@@ -33,6 +33,7 @@ import db
 import feeds
 import history
 import notifiers
+import retention
 import oidc
 import quiet
 import settings
@@ -547,6 +548,15 @@ def providers():
             elif stale:
                 flash("The AWS quiet period must be a whole number of days from 1 to "
                       f"{feeds.AWS_STALE_DAYS_MAX}. It wasn't changed.", "bad")
+            for key, label in (("SKYFARER_LOG_MAX_MB", "poll log size cap"),
+                               ("SKYFARER_SAVED_MAX_MB", "finished notifications size cap")):
+                raw_mb = form.get(key, "").strip()
+                parsed_mb = retention.parse_mb(raw_mb)
+                if parsed_mb is not None:
+                    proposed[key] = str(parsed_mb)
+                elif raw_mb:
+                    flash(f"The {label} must be a whole number of MB from 1 to "
+                          f"{retention.MB_MAX}. It wasn't changed.", "bad")
             lines = settings.save(conn, _changes(values, proposed), _actor())
             lines += _save_feeds(conn, form)
             _saved_message(conn, lines)
@@ -598,6 +608,9 @@ def providers():
                            interval=current_interval, interval_options=options,
                            stale_days=effective(values, "AWS_STALE_DAYS"),
                            stale_max=feeds.AWS_STALE_DAYS_MAX,
+                           log_max_mb=effective(values, "SKYFARER_LOG_MAX_MB"),
+                           saved_max_mb=effective(values, "SKYFARER_SAVED_MAX_MB"),
+                           mb_max=retention.MB_MAX,
                            secrets=secrets, unreadable=unreadable,
                            api_help={f.key: f.help for f in settings.PROVIDER_API_KEY_FIELDS},
                            last_poll=last[0] if last else None)

@@ -24,6 +24,7 @@ import db
 import feeds
 import history
 import notifiers
+import retention
 import settings
 
 bp = Blueprint("api", __name__, url_prefix="/api/v1")
@@ -389,6 +390,13 @@ def _clean_settings(data: dict) -> tuple[dict, list[str]]:
                               f"{feeds.AWS_STALE_DAYS_MAX}.")
             else:
                 proposed[key] = str(days)
+        elif f.kind == "mb":
+            mb = retention.parse_mb(value)
+            if mb is None:
+                errors.append(f"{f.label} must be a whole number of MB from 1 to "
+                              f"{retention.MB_MAX}.")
+            else:
+                proposed[key] = str(mb)
         elif f.kind == "number":
             try:
                 number = float(value)

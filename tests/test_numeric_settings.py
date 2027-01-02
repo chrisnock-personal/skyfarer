@@ -13,7 +13,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 import admin  # noqa: E402
+import api  # noqa: E402
 import notifiers  # noqa: E402
+import retention  # noqa: E402
 
 NONFINITE = ("nan", "NaN", "inf", "-Infinity", "1e309")
 
@@ -44,6 +46,23 @@ class EnvNumbers(unittest.TestCase):
                 self.assertEqual(notifiers._env_float("SKYFARER_TEST_FLOAT", 24), 24)
         with mock.patch.dict(os.environ, {"SKYFARER_TEST_FLOAT": "2.5"}):
             self.assertEqual(notifiers._env_float("SKYFARER_TEST_FLOAT", 24), 2.5)
+
+
+class RetentionMbSettings(unittest.TestCase):
+    def test_parse_mb_accepts_whole_numbers_in_range(self):
+        self.assertEqual(retention.parse_mb("200"), 200)
+        self.assertEqual(retention.parse_mb(2048), 2048)
+        for bad in ("0", "-1", "1.5", "nan", "abc", str(retention.MB_MAX + 1), None, ""):
+            self.assertIsNone(retention.parse_mb(bad), repr(bad))
+
+    def test_api_clean_settings_validates_retention_caps(self):
+        proposed, errors = api._clean_settings({"SKYFARER_LOG_MAX_MB": "500", "SKYFARER_SAVED_MAX_MB": 4096})
+        self.assertEqual(errors, [])
+        self.assertEqual(proposed, {"SKYFARER_LOG_MAX_MB": "500", "SKYFARER_SAVED_MAX_MB": "4096"})
+
+        proposed, errors = api._clean_settings({"SKYFARER_LOG_MAX_MB": "0", "SKYFARER_SAVED_MAX_MB": "12.5"})
+        self.assertEqual(proposed, {})
+        self.assertEqual(len(errors), 2)
 
 
 if __name__ == "__main__":

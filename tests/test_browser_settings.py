@@ -237,6 +237,7 @@ class SettingsAndViewer(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr[-3000:])
 
     def _fits(self, page, width, name):
+        page.wait_for_function("document.documentElement !== null")
         overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
         self.assertLessEqual(overflow, 0, f"sideways scroll at {width}px")
         if os.getenv("SHOTS"):
@@ -332,6 +333,7 @@ class SettingsAndViewer(unittest.TestCase):
         card.get_by_label("Quiet to").fill("")
         card.get_by_role("button", name="Save").click()
         expect(card.get_by_text("Active now")).to_have_count(0)
+        page.wait_for_function("document.documentElement !== null")
         overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
         self.assertLessEqual(overflow, 0, f"sideways scroll at {width}px")
 
@@ -362,6 +364,7 @@ class SettingsAndViewer(unittest.TestCase):
         expect(card.get_by_label("Channel quiet to")).to_have_value(end)
         expect(pause.get_by_text(f"PagerDuty has its own quiet hours, {start} to {end}")).to_be_visible()
         expect(pause.get_by_text("Active now")).to_be_visible()
+        page.wait_for_function("document.documentElement !== null")
         overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
         self.assertLessEqual(overflow, 0, f"sideways scroll at {width}px")
         card.get_by_label("Channel quiet from").fill("")

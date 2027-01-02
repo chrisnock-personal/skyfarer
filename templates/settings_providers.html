@@ -168,6 +168,16 @@
         <input class="input" type="number" id="aws-stale" name="AWS_STALE_DAYS" value="{{ stale_days }}" min="1" max="{{ stale_max }}" step="1" style="max-width: 10rem">
         <span class="help">AWS closing posts can be missed. An incident with no update for this long is closed.</span>
       </div>
+      <div class="field" style="margin-top: 12px">
+        <label for="log-max-mb">Poll log size cap (MB)</label>
+        <input class="input" type="number" id="log-max-mb" name="SKYFARER_LOG_MAX_MB" value="{{ log_max_mb }}" min="1" max="{{ mb_max }}" step="1" style="max-width: 10rem">
+        <span class="help">Oldest poll log entries are deleted once the table passes this size.</span>
+      </div>
+      <div class="field" style="margin-top: 12px">
+        <label for="saved-max-mb">Finished notifications size cap (MB)</label>
+        <input class="input" type="number" id="saved-max-mb" name="SKYFARER_SAVED_MAX_MB" value="{{ saved_max_mb }}" min="1" max="{{ mb_max }}" step="1" style="max-width: 10rem">
+        <span class="help">Oldest finished notifications are deleted once they pass this size.</span>
+      </div>
     </section>
 
     <div class="savebar" data-savebar>
