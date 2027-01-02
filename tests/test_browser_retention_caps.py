@@ -6,7 +6,6 @@ import threading
 import unittest
 from unittest import mock
 
-from playwright.sync_api import sync_playwright
 from werkzeug.serving import make_server
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -42,6 +41,12 @@ class _FakeConn:
 class RetentionCapsBrowserTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            if os.getenv("SKYFARER_REQUIRE_BROWSER") == "1":
+                raise
+            raise unittest.SkipTest("playwright not installed")
         cls.store = {"SKYFARER_LOG_MAX_MB": "200", "SKYFARER_SAVED_MAX_MB": "2048", "AWS_STALE_DAYS": "7"}
         cls.app = dashboard.app
         cls.app.secret_key = "test-only"
@@ -91,10 +96,13 @@ class RetentionCapsBrowserTest(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        cls.browser.close()
-        cls.pw.stop()
-        cls.server.shutdown()
-        for p in reversed(cls.patches):
+        if hasattr(cls, "browser"):
+            cls.browser.close()
+        if hasattr(cls, "pw"):
+            cls.pw.stop()
+        if hasattr(cls, "server"):
+            cls.server.shutdown()
+        for p in reversed(getattr(cls, "patches", [])):
             p.stop()
 
     def test_retention_caps_render_and_save_at_phone_and_desktop_widths(self):
